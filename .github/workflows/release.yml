@@ -3,7 +3,6 @@ name: Release Windows .exe
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
@@ -22,102 +21,94 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      # ------------------------------------------------------------------
+      # Checkout manuel avec retries : le run #2 a echoue ici avec
+      # "Connection timed out after 300009 ms" sur actions/checkout.
+      # ------------------------------------------------------------------
+      - name: Checkout du code (git clone avec retries)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $repo = "https://x-access-token=$env:GH_TOKEN@github.com/${{ github.repository }}.git"
+          $ok = $false
+          for ($i = 1; $i -le 6; $i++) {
+            try {
+              git clone --depth 1 --branch ${{ github.ref_name }} $repo .
+              $ok = $true
+              Write-Host "Clone OK (tentative $i)"
+              break
+            } catch {
+              Write-Host "Tentative $i : echec du clone, nouvelle tentative dans 20s..."
+              Start-Sleep -Seconds 20
+            }
+          }
+          if (-not $ok) { throw "git clone impossible apres 6 tentatives" }
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
       # ------------------------------------------------------------------
-      # 1) Obtenir mpv-2.dll (libmpv) : plusieurs sources en cascade.
-      #    L'ancien run echouait ici : mpv-winbuild-cmake ne fournit PAS
-      #    mpv-2.dll. Le build SourceForge "mpv-player-windows" 64 bits,
-      #    lui, contient bien mpv-2.dll.
+      # libmpv officielle : la release v0.42.0 de mpv-player/mpv publie
+      # libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip qui contient libmpv-2.dll.
+      # python-mpv cherche "mpv-2.dll" sous Windows -> on fournit la DLL
+      # sous les DEUX noms. Hash sha256 officiel verifie (asset lgpl).
       # ------------------------------------------------------------------
-      - name: Obtenir mpv-2.dll (libmpv)
+      - name: Telecharger libmpv officielle (mpv v0.42.0, x86_64 lgpl)
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          function Find-MpvDll([string[]]$dirs) {
-            Get-ChildItem -Recurse -File -Include "mpv-2.dll","libmpv-2.dll" $dirs -ErrorAction SilentlyContinue |
-              Sort-Object Length -Descending | Select-Object -First 1
-          }
-          $roots = @(
-            "C:\ProgramData\chocolatey",
-            "C:\Program Files",
-            "C:\Program Files (x86)",
-            "$env:LOCALAPPDATA\Programs",
-            "$env:LOCALAPPDATA\Microsoft\WinGet\Packages",
-            "$env:ProgramData",
-            "C:\mpv"
-          )
-          $dll = $null
-
-          # Source 1 : recherche locale (deja present sur le runner)
-          $dll = Find-MpvDll $roots
-          if ($dll) { Write-Host "Trouve (local): $($dll.FullName)" }
-
-          # Source 2 : winget (installeur officiel mpv)
-          if (-not $dll) {
-            winget install --id mpv-player.mpv -e --accept-source-agreements --accept-package-agreements --disable-interactivity 2>$null
-            Start-Sleep -Seconds 5
-            $dll = Find-MpvDll $roots
-            if ($dll) { Write-Host "Trouve (winget): $($dll.FullName)" }
-          }
-
-          # Source 3 : chocolatey
-          if (-not $dll) {
-            choco install mpv -y --no-progress 2>$null
-            $dll = Find-MpvDll $roots
-            if ($dll) { Write-Host "Trouve (choco): $($dll.FullName)" }
-          }
-
-          # Source 4 : build SourceForge mpv-player-windows 64 bits (contient mpv-2.dll)
-          if (-not $dll) {
-            Write-Host "Telechargement du build SourceForge 64 bits..."
-            Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/64/latest/download" -OutFile mpv64.7z -UseBasicParsing
-            New-Item -ItemType Directory -Force mpv_src | Out-Null
-            tar -xf mpv64.7z -C mpv_src 2>$null   # bsdtar (tar.exe Windows) lit le 7z
-            $dll = Find-MpvDll @("mpv_src")
-            if ($dll) { Write-Host "Trouve (SourceForge): $($dll.FullName)" }
-          }
-
-          # Source 5 : mpv-winbuild-cmake via gh (authentifie par le token Actions)
-          if (-not $dll) {
-            Write-Host "Repli sur mpv-winbuild-cmake..."
-            $url = gh api repos/mpv-player/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("x86_64.*\.7z$")) | .browser_download_url' | Select-Object -First 1
-            if ($url) {
-              Invoke-WebRequest -Uri $url -OutFile mpv_wb.7z -UseBasicParsing
-              New-Item -ItemType Directory -Force mpv_wb | Out-Null
-              tar -xf mpv_wb.7z -C mpv_wb 2>$null
-              $dll = Find-MpvDll @("mpv_wb")
-              if ($dll) { Write-Host "Trouve (winbuild-cmake): $($dll.FullName)" }
+          $url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip"
+          $expected = "7bdac86cf22b4c9825292b0e5f0fcc83f2f07fb2163f244abc81438fc8bd4863"
+          $ok = $false
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile libmpv.zip -UseBasicParsing
+              $hash = (Get-FileHash libmpv.zip -Algorithm SHA256).Hash.ToLower()
+              if ($hash -ne $expected) { throw "sha256 incorrecte: $hash" }
+              $ok = $true
+              Write-Host "Telechargement OK + sha256 verifiee (tentative $i)"
+              break
+            } catch {
+              Write-Host "Tentative $i : $($_.Exception.Message) - retry dans 20s..."
+              Start-Sleep -Seconds 20
             }
           }
+          if (-not $ok) { throw "Telechargement de libmpv impossible apres 5 tentatives" }
+          Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
+          $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
+                 Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll absent du zip officiel" }
+          # python-mpv charge "mpv-2.dll" sur Windows : on fournit les deux noms
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\mpv-2.dll"
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\libmpv-2.dll"
+          echo "MPV_DLL=$env:GITHUB_WORKSPACE\mpv-2.dll" >> $env:GITHUB_ENV
+          echo "MPV_DLL_ALT=$env:GITHUB_WORKSPACE\libmpv-2.dll" >> $env:GITHUB_ENV
+          Write-Host "libmpv prete: $($dll.FullName) ($(Get-Item $dll.FullName).Length octets)"
 
-          if (-not $dll) { throw "mpv-2.dll introuvable apres toutes les sources" }
-          echo "MPV_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
-          Write-Host "DLL libmpv retenue: $($dll.FullName)"
-
-      - name: Installer dependances Python + PyInstaller
+      - name: Installer dependances Python + PyInstaller (avec retries)
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install --upgrade pip --retries 5 --timeout 60
+          pip install -r requirements.txt --retries 5 --timeout 60
+          pip install pyinstaller --retries 5 --timeout 60
 
-      - name: Compiler MultiAudioPlayer.exe (mpv-2.dll embarquee, onefile)
+      - name: Compiler MultiAudioPlayer.exe (libmpv embarquee, onefile)
         shell: pwsh
         run: |
-          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile --add-binary "$env:MPV_DLL;." main.py
+          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile `
+            --add-binary "$env:MPV_DLL;." `
+            --add-binary "$env:MPV_DLL_ALT;." `
+            main.py
           if (-not (Test-Path dist/MultiAudioPlayer.exe)) { throw "MultiAudioPlayer.exe non genere" }
+          Get-Item dist/MultiAudioPlayer.exe | Select-Object Name, Length
 
-      - name: Preparer le zip (exe + dll)
+      - name: Preparer le zip (exe + dlls)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
           Copy-Item dist/MultiAudioPlayer.exe pkg/
-          Copy-Item $env:MPV_DLL pkg/
+          Copy-Item $env:MPV_DLL pkg/mpv-2.dll
+          Copy-Item $env:MPV_DLL_ALT pkg/libmpv-2.dll
           Compress-Archive -Path pkg/* -DestinationPath MultiAudioPlayer-windows.zip -Force
 
       - name: Archiver l'exe comme artefact Actions
@@ -127,16 +118,33 @@ jobs:
           path: |
             dist/MultiAudioPlayer.exe
             MultiAudioPlayer-windows.zip
+          retention-days: 30
 
+      # ------------------------------------------------------------------
+      # Release avec retries (le reseau du runner peut lacher).
+      # ------------------------------------------------------------------
       - name: Publier la release avec l'exe
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.version || 'v1.0.0' }}
         shell: pwsh
         run: |
-          $tag = $env:TAG
-          if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, mpv-2.dll embarquee) + zip avec la DLL separee."
+          function Invoke-WithRetry([scriptblock]$block, [int]$tries = 5) {
+            for ($i = 1; $i -le $tries; $i++) {
+              try { & $block; return } catch {
+                Write-Host "Tentative $i : $($_.Exception.Message) - retry dans 20s..."
+                Start-Sleep -Seconds 20
+              }
+            }
+            throw "Echec apres $tries tentatives"
           }
-          gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
+          $tag = $env:TAG
+          Invoke-WithRetry {
+            if (-not (gh release view $tag 2>$null)) {
+              gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, libmpv embarquee) + zip avec les DLL separees."
+            }
+          }
+          Invoke-WithRetry {
+            gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
+          }
           gh release view $tag --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
