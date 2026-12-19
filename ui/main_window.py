@@ -109,6 +109,8 @@ class MainWindow(QMainWindow):
         """Nouveau fichier : pistes réinitialisées (enabled=True par défaut)."""
         self.mixer.set_tracks(raw_tracks)
         self.audio_panel.set_tracks(self.mixer.tracks)
+        # Re-apply after rows/checked states are rebuilt so the default full mix is live now.
+        self.mixer.apply()
         n = len(raw_tracks)
         if n:
             self.statusBar().showMessage(f"{n} piste(s) audio détectée(s)")

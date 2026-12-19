@@ -102,6 +102,8 @@ class MpvBackend(QObject):
     #  Commandes de lecture                                               #
     # ------------------------------------------------------------------ #
     def load(self, path: str) -> None:
+        # Do not let the previous file's amix graph or track selection leak into this one.
+        self.reset_audio()
         self._mpv.loadfile(path)
 
     def play(self) -> None:
@@ -140,9 +142,14 @@ class MpvBackend(QObject):
         self._mpv.lavfi_complex = graph
 
     def clear_audio(self) -> None:
-        """Coupe complètement l'audio (cas : aucune piste sélectionnée)."""
+        """Coupe l'audio lorsque des pistes existent mais aucune n'est active."""
         self._mpv.lavfi_complex = ""
         self._mpv.aid = "no"
+
+    def reset_audio(self) -> None:
+        """Retire le mixeur et restaure le choix audio automatique de mpv."""
+        self._mpv.lavfi_complex = ""
+        self._mpv.aid = "auto"
 
     def current_video_id(self) -> int | None:
         for t in (self._mpv.track_list or []):

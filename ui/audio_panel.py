@@ -101,6 +101,8 @@ class AudioPanel(QWidget):
             self._layout.addWidget(QLabel("Aucune piste audio détectée."))
             return
         for t in tracks:
+            # Chaque nouveau fichier commence avec toutes ses pistes incluses.
+            t.enabled = True
             row = AudioTrackRow(t)
             row.changed.connect(self._on_row_changed)
             self._layout.addWidget(row)
