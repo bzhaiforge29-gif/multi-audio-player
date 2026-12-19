@@ -1,51 +1,31 @@
-name: Release Windows .exe (auto-incremente : v1.1, v1.2, ...)
+name: Release Windows .exe
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version forcée (ex: v2.0) — laisser vide pour l'auto-incrément"
-        required: false
-        default: ""
 
 permissions:
   contents: write
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout du code (git clone avec retries)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $repo = "https://x-access-token=$env:GH_TOKEN@github.com/${{ github.repository }}.git"
-          $ok = $false
-          for ($i = 1; $i -le 6; $i++) {
-            try {
-              git clone --depth 1 --branch ${{ github.ref_name }} $repo .
-              $ok = $true
-              Write-Host "Clone OK (tentative $i)"
-              break
-            } catch {
-              Write-Host "Tentative $i : echec du clone, nouvelle tentative dans 20s..."
-              Start-Sleep -Seconds 20
-            }
-          }
-          if (-not $ok) { throw "git clone impossible apres 6 tentatives" }
+      - name: Checkout code and existing tags
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
-      - name: Telecharger libmpv officielle (asset dynamique via API GitHub)
+      - name: Download official libmpv for Windows
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -54,63 +34,32 @@ jobs:
           $assetUrl = $null
           for ($i = 1; $i -le 4; $i++) {
             try {
-              $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.tag_name, (.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url)' 2>$null
-              $lines = $rel -split "`n" | Where-Object { $_ -and $_ -notmatch '^v?\d' }
-              if ($lines.Count -ge 1) {
-                $assetUrl = $lines[0].Trim()
-                Write-Host "Asset trouve via API (latest): $assetUrl"
-                break
-              }
+              $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+              if ($rel) { $assetUrl = ($rel | Select-Object -First 1).Trim(); break }
             } catch {
-              Write-Host "API tentative $i : $($_.Exception.Message) - retry dans 15s..."
+              Write-Host "mpv API attempt $i failed: $($_.Exception.Message)"
               Start-Sleep -Seconds 15
             }
           }
-          if (-not $assetUrl) {
-            $candidates = @(
-              "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip",
-              "https://github.com/mpv-player/mpv/releases/download/v0.41.0/libmpv-v0.41.0-x86_64-w64-mingw32-lgpl.zip",
-              "https://github.com/mpv-player/mpv/releases/download/v0.40.0/libmpv-v0.40.0-x86_64-w64-mingw32-lgpl.zip"
-            )
-            foreach ($c in $candidates) {
-              try {
-                $h = Invoke-WebRequest -Uri $c -Method Head -UseBasicParsing -TimeoutSec 30
-                if ($h.StatusCode -eq 200) { $assetUrl = $c; Write-Host "Fallback OK: $c"; break }
-              } catch { Write-Host "Fallback indisponible: $c" }
-            }
-          }
-          if (-not $assetUrl) { throw "Aucun asset libmpv x86_64 lgpl trouve (API + fallbacks)" }
-          $ok = $false
-          for ($i = 1; $i -le 5; $i++) {
-            try {
-              Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
-              if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "zip trop petit - download probablement tronque" }
-              $ok = $true
-              Write-Host "Telechargement OK ($(Get-Item libmpv.zip).Length octets, tentative $i)"
-              break
-            } catch {
-              Write-Host "DL tentative $i : $($_.Exception.Message) - retry dans 20s..."
-              Start-Sleep -Seconds 20
-            }
-          }
-          if (-not $ok) { throw "Telechargement de libmpv impossible apres 5 tentatives" }
+          if (-not $assetUrl) { throw "No official x86_64 LGPL libmpv ZIP found in mpv latest release" }
+          Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
+          if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "Downloaded libmpv ZIP is unexpectedly small" }
           Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
           $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
                  Sort-Object Length -Descending | Select-Object -First 1
-          if (-not $dll) { throw "libmpv-2.dll absent du zip telecharge" }
+          if (-not $dll) { throw "libmpv-2.dll absent from downloaded archive" }
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\mpv-2.dll"
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\libmpv-2.dll"
-          echo "MPV_DLL=$env:GITHUB_WORKSPACE\mpv-2.dll" >> $env:GITHUB_ENV
-          echo "MPV_DLL_ALT=$env:GITHUB_WORKSPACE\libmpv-2.dll" >> $env:GITHUB_ENV
-          Write-Host "libmpv prete: $($dll.FullName)"
+          "MPV_DLL=$env:GITHUB_WORKSPACE\mpv-2.dll" >> $env:GITHUB_ENV
+          "MPV_DLL_ALT=$env:GITHUB_WORKSPACE\libmpv-2.dll" >> $env:GITHUB_ENV
 
-      - name: Installer dependances Python + PyInstaller (avec retries)
+      - name: Install Python dependencies and PyInstaller
         run: |
           python -m pip install --upgrade pip --retries 5 --timeout 60
           pip install -r requirements.txt --retries 5 --timeout 60
           pip install pyinstaller --retries 5 --timeout 60
 
-      - name: Compiler MultiAudioPlayer.exe (libmpv embarquee, onefile)
+      - name: Build MultiAudioPlayer.exe with bundled mpv DLLs
         shell: pwsh
         run: |
           pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile `
@@ -119,10 +68,9 @@ jobs:
             --add-binary "$env:MPV_DLL_ALT;." `
             --log-level INFO `
             main.py
-          if (-not (Test-Path dist/MultiAudioPlayer.exe)) { throw "MultiAudioPlayer.exe non genere" }
-          Get-Item dist/MultiAudioPlayer.exe | Select-Object Name, Length
+          if (-not (Test-Path dist/MultiAudioPlayer.exe)) { throw "MultiAudioPlayer.exe was not generated" }
 
-      - name: Preparer le zip (exe + dlls)
+      - name: Package executable and DLLs
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
@@ -131,7 +79,7 @@ jobs:
           Copy-Item $env:MPV_DLL_ALT pkg/libmpv-2.dll
           Compress-Archive -Path pkg/* -DestinationPath MultiAudioPlayer-windows.zip -Force
 
-      - name: Archiver l'exe comme artefact Actions
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: MultiAudioPlayer-windows
@@ -140,37 +88,42 @@ jobs:
             MultiAudioPlayer-windows.zip
           retention-days: 30
 
-      # ------------------------------------------------------------------
-      # NOUVELLE release à chaque push : on calcule le prochain tag vX.Y
-      # (v1.0.0 -> v1.1 -> v1.2 ...). Les releases existantes ne sont
-      # JAMAIS modifiées ni supprimées.
-      # ------------------------------------------------------------------
-      - name: Calculer la version et publier une NOUVELLE release
+      - name: Compute next minor version from tags
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -n 1 || true)
+          if [[ -z "$latest" ]]; then
+            latest='v1.0.0'
+          fi
+          version=${latest#v}
+          IFS=. read -r major minor _patch <<< "$version"
+          tag="v${major}.$((minor + 1))"
+          echo "Latest matching tag: ${latest}; next release: ${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Create new tag and release with executable
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
         run: |
-          $ErrorActionPreference = "Stop"
-          $repo = "${{ github.repository }}"
-          $forced = "${{ github.event.inputs.version }}".Trim()
-          if ($forced -ne "") {
-            $tag = $forced
-            Write-Host "Version forcee par input: $tag"
-          } else {
-            # Tags existants au format vX.Y (on ignore vX.Y.Z et v1.0.0)
-            $tags = gh api "repos/$repo/tags?per_page=100" --jq '.[].name' |
-                    Where-Object { $_ -match '^v\d+\.\d+$' }
-            $latest = $tags | Sort-Object { [version]($_.TrimStart('v')) } | Select-Object -Last 1
-            if (-not $latest) {
-              $tag = "v1.1"
-            } else {
-              $parts = $latest.TrimStart('v') -split '\.'
-              $tag = "v$($parts[0]).$([int]$parts[1] + 1)"
-            }
-            Write-Host "Dernier tag vX.Y: '$latest' -> nouvelle release: $tag"
-          }
-          $notes = "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, libmpv embarquee) + zip avec les DLL separees. Les releases precedentes restent intactes."
-          gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes $notes
-          gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
-          gh release view $tag --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
-          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing tag ${TAG}" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Refusing to modify existing release ${TAG}" >&2
+            exit 1
+          fi
+          git tag -a "$TAG" "$GITHUB_SHA" -m "Release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+          gh release create "$TAG" \
+            dist/MultiAudioPlayer.exe \
+            MultiAudioPlayer-windows.zip \
+            --target "$GITHUB_SHA" \
+            --title "MultiAudioPlayer ${TAG}" \
+            --notes "Automated Windows x64 build. Existing releases and tags are left unchanged."
+          gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
