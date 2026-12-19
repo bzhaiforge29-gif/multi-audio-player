@@ -2,12 +2,13 @@ name: Release Windows .exe
 
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
         description: "Version de la release (ex: v1.0.0)"
-        required: true
+        required: false
         default: "v1.0.0"
 
 permissions:
@@ -23,40 +24,59 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Installer libmpv (mpv-2.dll) via Chocolatey
-        run: choco install mpv -y
-
-      - name: Localiser mpv-2.dll
-        id: mpv
+      - name: Installer mpv (Chocolatey, winget en secours)
         shell: pwsh
         run: |
-          $dll = Get-ChildItem -Recurse -Filter "mpv-2.dll" "C:\ProgramData\chocolatey" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $dll) { $dll = Get-ChildItem -Recurse -Filter "mpv-2.dll" "C:\" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
-          if (-not $dll) { throw "mpv-2.dll introuvable" }
-          echo "dll=$dll" >> $env:GITHUB_OUTPUT
-          echo "mpv-2.dll trouve: $dll"
+          choco install mpv -y 2>$null
+          $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" "C:\ProgramData\chocolatey","C:\Program Files","C:\Program Files (x86)","$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) {
+            winget install --id mpv-player.mpv -e --accept-source-agreements --accept-package-agreements 2>$null
+          }
 
-      - name: Installer les dépendances Python
+      - name: Localiser mpv-2.dll (recherche, puis build officiel mpv-winbuild-cmake)
+        shell: pwsh
+        run: |
+          $roots = @("C:\ProgramData\chocolatey","C:\Program Files","C:\Program Files (x86)","$env:LOCALAPPDATA\Programs","C:\ProgramData")
+          $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" $roots -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) {
+            $url = gh api repos/mpv-player/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("x86_64.*\\.7z$")) | .browser_download_url' | Select-Object -First 1
+            if (-not $url) { throw "Aucun build mpv x86_64 trouve" }
+            Invoke-WebRequest $url -OutFile mpv.7z
+            & "C:\Program Files\7-Zip\7z.exe" x mpv.7z -ompv_pkg -y | Out-Null
+            $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" "mpv_pkg" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $dll) { throw "mpv-2.dll introuvable" }
+          echo "MPV_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
+          Write-Host "DLL libmpv utilisee: $($dll.FullName)"
+
+      - name: Installer dependances Python + PyInstaller
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
 
-      - name: Compiler l'exécutable (PyInstaller, mpv-2.dll embarquée)
+      - name: Compiler MultiAudioPlayer.exe (mpv-2.dll embarquee, onefile)
+        shell: pwsh
         run: |
-          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile --add-binary "${{ steps.mpv.outputs.dll }};." main.py
+          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile --add-binary "$env:MPV_DLL;." main.py
 
-      - name: Préparer le zip (exe + mpv-2.dll)
+      - name: Preparer le zip (exe + dll)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
           Copy-Item dist/MultiAudioPlayer.exe pkg/
-          Copy-Item "${{ steps.mpv.outputs.dll }}" pkg/mpv-2.dll
+          Copy-Item $env:MPV_DLL pkg/
           Compress-Archive -Path pkg/* -DestinationPath MultiAudioPlayer-windows.zip -Force
 
       - name: Publier la release avec l'exe
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.version || github.ref_name }}
+          TAG: ${{ github.event.inputs.version || 'v1.0.0' }}
+        shell: pwsh
         run: |
-          gh release create "$TAG" dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --title "MultiAudioPlayer $TAG" --notes "Lecteur vidéo multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Windows x64. `MultiAudioPlayer.exe` inclut mpv-2.dll (onefile) ; le zip contient aussi la DLL séparément."
+          $tag = $env:TAG
+          if (-not (gh release view $tag 2>$null)) {
+            gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, mpv-2.dll embarquee) + zip avec la DLL separee."
+          }
+          gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
+          gh release view $tag --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
