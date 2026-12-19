@@ -1,0 +1,62 @@
+name: Release Windows .exe
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version de la release (ex: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Installer libmpv (mpv-2.dll) via Chocolatey
+        run: choco install mpv -y
+
+      - name: Localiser mpv-2.dll
+        id: mpv
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Recurse -Filter "mpv-2.dll" "C:\ProgramData\chocolatey" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dll) { $dll = Get-ChildItem -Recurse -Filter "mpv-2.dll" "C:\" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
+          if (-not $dll) { throw "mpv-2.dll introuvable" }
+          echo "dll=$dll" >> $env:GITHUB_OUTPUT
+          echo "mpv-2.dll trouve: $dll"
+
+      - name: Installer les dépendances Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Compiler l'exécutable (PyInstaller, mpv-2.dll embarquée)
+        run: |
+          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile --add-binary "${{ steps.mpv.outputs.dll }};." main.py
+
+      - name: Préparer le zip (exe + mpv-2.dll)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          Copy-Item dist/MultiAudioPlayer.exe pkg/
+          Copy-Item "${{ steps.mpv.outputs.dll }}" pkg/mpv-2.dll
+          Compress-Archive -Path pkg/* -DestinationPath MultiAudioPlayer-windows.zip -Force
+
+      - name: Publier la release avec l'exe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --title "MultiAudioPlayer $TAG" --notes "Lecteur vidéo multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Windows x64. `MultiAudioPlayer.exe` inclut mpv-2.dll (onefile) ; le zip contient aussi la DLL séparément."
