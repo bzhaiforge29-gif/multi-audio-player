@@ -35,6 +35,9 @@ class MpvBackend(QObject):
         self._mpv.observe_property("time-pos", self._on_time_pos)
         self._mpv.observe_property("duration", self._on_duration)
         self._mpv.observe_property("pause", self._on_pause)
+        # Canal fiable : mpv notifie "track-list" à chaque changement
+        # (chargement de fichier, ajout de piste, etc.)
+        self._mpv.observe_property("track-list", self._on_track_list)
         self._mpv.register_event_callback(self._on_event)
 
     # ------------------------------------------------------------------ #
@@ -58,25 +61,41 @@ class MpvBackend(QObject):
     def _on_pause(self, value) -> None:
         self.pause_changed.emit(bool(value))
 
+    def _on_track_list(self, value) -> None:
+        """mpv a notifié un changement de la liste des pistes."""
+        if isinstance(value, list):
+            self._emit_audio_tracks(value)
+
     def _on_event(self, event) -> None:
         name = event.get("name") if isinstance(event, dict) else getattr(event, "name", None)
         if name == "file-loaded":
             path = self._mpv.path or ""
             self.file_loaded.emit(path)
+            # Sécurité : réémettre depuis l'état courant (track-list est déjà à jour)
             self._emit_audio_tracks()
         elif name == "end-file":
             self.eof_reached.emit()
 
-    def _emit_audio_tracks(self) -> None:
+    def _emit_audio_tracks(self, raw=None) -> None:
+        if raw is None:
+            raw = self._mpv.track_list or []
+        # Debug : visible dans la console (utile si exe lancé depuis un terminal)
+        print("[backend] track-list brut:", raw, flush=True)
         tracks = []
-        for t in (self._mpv.track_list or []):
-            if t.get("type") == "audio" and t.get("id") is not None:
-                tracks.append({
-                    "id": int(t["id"]),
-                    "lang": t.get("lang") or "",
-                    "title": t.get("title") or "",
-                    "codec": t.get("codec") or "",
-                })
+        for t in raw:
+            if not isinstance(t, dict) or t.get("type") != "audio":
+                continue
+            tid = t.get("id")
+            if tid is None:
+                continue
+            tracks.append({
+                "id": int(tid),
+                "lang": t.get("lang") or "",
+                "title": t.get("title") or "",
+                "codec": t.get("codec") or "",
+            })
+        tracks.sort(key=lambda x: x["id"])
+        print(f"[backend] {len(tracks)} piste(s) audio détectée(s): {tracks}", flush=True)
         self.audio_tracks_changed.emit(tracks)
 
     # ------------------------------------------------------------------ #
@@ -127,6 +146,6 @@ class MpvBackend(QObject):
 
     def current_video_id(self) -> int | None:
         for t in (self._mpv.track_list or []):
-            if t.get("type") == "video" and t.get("id") is not None:
+            if isinstance(t, dict) and t.get("type") == "video" and t.get("id") is not None:
                 return int(t["id"])
         return None
