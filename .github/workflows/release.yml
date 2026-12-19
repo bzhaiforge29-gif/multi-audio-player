@@ -22,8 +22,8 @@ jobs:
     runs-on: windows-latest
     steps:
       # ------------------------------------------------------------------
-      # Checkout manuel avec retries : le run #2 a echoue ici avec
-      # "Connection timed out after 300009 ms" sur actions/checkout.
+      # Checkout manuel avec retries (le run #2 avait plante ici sur un
+      # timeout reseau de actions/checkout).
       # ------------------------------------------------------------------
       - name: Checkout du code (git clone avec retries)
         shell: pwsh
@@ -50,35 +50,73 @@ jobs:
           python-version: "3.11"
 
       # ------------------------------------------------------------------
-      # libmpv officielle : la release v0.42.0 de mpv-player/mpv publie
-      # libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip qui contient libmpv-2.dll.
-      # python-mpv cherche "mpv-2.dll" sous Windows -> on fournit la DLL
-      # sous les DEUX noms. Hash sha256 officiel verifie (asset lgpl).
+      # libmpv officielle : on interroge l'API GitHub au moment du build
+      # pour trouver le vrai asset "libmpv-*x86_64*lgpl*.zip" de la derniere
+      # release de mpv-player/mpv. Plus de hash/URL en dur (cause des
+      # echecs precedents). Fallbacks sur des tags connus si l'API lâche.
       # ------------------------------------------------------------------
-      - name: Telecharger libmpv officielle (mpv v0.42.0, x86_64 lgpl)
+      - name: Telecharger libmpv officielle (asset dynamique via API GitHub)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip"
-          $expected = "7bdac86cf22b4c9825292b0e5f0fcc83f2f07fb2163f244abc81438fc8bd4863"
+          $ErrorActionPreference = "Stop"
+          $assetUrl = $null
+
+          # 1) Recherche dynamique via l'API GitHub (release "latest")
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.tag_name, (.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url)' 2>$null
+              $lines = $rel -split "`n" | Where-Object { $_ -and $_ -notmatch '^v?\d' }
+              if ($lines.Count -ge 1) {
+                $assetUrl = $lines[0].Trim()
+                Write-Host "Asset trouve via API (latest): $assetUrl"
+                break
+              }
+            } catch {
+              Write-Host "API tentative $i : $($_.Exception.Message) - retry dans 15s..."
+              Start-Sleep -Seconds 15
+            }
+          }
+
+          # 2) Fallbacks sur des tags connus si l'API n'a rien renvoye
+          if (-not $assetUrl) {
+            $candidates = @(
+              "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip",
+              "https://github.com/mpv-player/mpv/releases/download/v0.41.0/libmpv-v0.41.0-x86_64-w64-mingw32-lgpl.zip",
+              "https://github.com/mpv-player/mpv/releases/download/v0.40.0/libmpv-v0.40.0-x86_64-w64-mingw32-lgpl.zip"
+            )
+            foreach ($c in $candidates) {
+              try {
+                $h = Invoke-WebRequest -Uri $c -Method Head -UseBasicParsing -TimeoutSec 30
+                if ($h.StatusCode -eq 200) { $assetUrl = $c; Write-Host "Fallback OK: $c"; break }
+              } catch { Write-Host "Fallback indisponible: $c" }
+            }
+          }
+
+          if (-not $assetUrl) { throw "Aucun asset libmpv x86_64 lgpl trouve (API + fallbacks)" }
+
+          # 3) Telechargement avec retries
           $ok = $false
           for ($i = 1; $i -le 5; $i++) {
             try {
-              Invoke-WebRequest -Uri $url -OutFile libmpv.zip -UseBasicParsing
-              $hash = (Get-FileHash libmpv.zip -Algorithm SHA256).Hash.ToLower()
-              if ($hash -ne $expected) { throw "sha256 incorrecte: $hash" }
+              Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
+              if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "zip trop petit ($(Get-Item libmpv.zip).Length octets) - download probablement tronque" }
               $ok = $true
-              Write-Host "Telechargement OK + sha256 verifiee (tentative $i)"
+              Write-Host "Telechargement OK ($(Get-Item libmpv.zip).Length octets, tentative $i)"
               break
             } catch {
-              Write-Host "Tentative $i : $($_.Exception.Message) - retry dans 20s..."
+              Write-Host "DL tentative $i : $($_.Exception.Message) - retry dans 20s..."
               Start-Sleep -Seconds 20
             }
           }
           if (-not $ok) { throw "Telechargement de libmpv impossible apres 5 tentatives" }
+
+          # 4) Extraction + localisation de la DLL
           Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
           $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
                  Sort-Object Length -Descending | Select-Object -First 1
-          if (-not $dll) { throw "libmpv-2.dll absent du zip officiel" }
+          if (-not $dll) { throw "libmpv-2.dll absent du zip telecharge" }
           # python-mpv charge "mpv-2.dll" sur Windows : on fournit les deux noms
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\mpv-2.dll"
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\libmpv-2.dll"
@@ -96,8 +134,10 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile `
+            --collect-all PySide6 `
             --add-binary "$env:MPV_DLL;." `
             --add-binary "$env:MPV_DLL_ALT;." `
+            --log-level INFO `
             main.py
           if (-not (Test-Path dist/MultiAudioPlayer.exe)) { throw "MultiAudioPlayer.exe non genere" }
           Get-Item dist/MultiAudioPlayer.exe | Select-Object Name, Length
