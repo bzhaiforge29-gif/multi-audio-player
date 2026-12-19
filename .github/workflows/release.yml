@@ -14,40 +14,91 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
-      - name: Installer mpv (Chocolatey, winget en secours)
+      # ------------------------------------------------------------------
+      # 1) Obtenir mpv-2.dll (libmpv) : plusieurs sources en cascade.
+      #    L'ancien run echouait ici : mpv-winbuild-cmake ne fournit PAS
+      #    mpv-2.dll. Le build SourceForge "mpv-player-windows" 64 bits,
+      #    lui, contient bien mpv-2.dll.
+      # ------------------------------------------------------------------
+      - name: Obtenir mpv-2.dll (libmpv)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          choco install mpv -y 2>$null
-          $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" "C:\ProgramData\chocolatey","C:\Program Files","C:\Program Files (x86)","$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object -First 1
+          function Find-MpvDll([string[]]$dirs) {
+            Get-ChildItem -Recurse -File -Include "mpv-2.dll","libmpv-2.dll" $dirs -ErrorAction SilentlyContinue |
+              Sort-Object Length -Descending | Select-Object -First 1
+          }
+          $roots = @(
+            "C:\ProgramData\chocolatey",
+            "C:\Program Files",
+            "C:\Program Files (x86)",
+            "$env:LOCALAPPDATA\Programs",
+            "$env:LOCALAPPDATA\Microsoft\WinGet\Packages",
+            "$env:ProgramData",
+            "C:\mpv"
+          )
+          $dll = $null
+
+          # Source 1 : recherche locale (deja present sur le runner)
+          $dll = Find-MpvDll $roots
+          if ($dll) { Write-Host "Trouve (local): $($dll.FullName)" }
+
+          # Source 2 : winget (installeur officiel mpv)
           if (-not $dll) {
-            winget install --id mpv-player.mpv -e --accept-source-agreements --accept-package-agreements 2>$null
+            winget install --id mpv-player.mpv -e --accept-source-agreements --accept-package-agreements --disable-interactivity 2>$null
+            Start-Sleep -Seconds 5
+            $dll = Find-MpvDll $roots
+            if ($dll) { Write-Host "Trouve (winget): $($dll.FullName)" }
           }
 
-      - name: Localiser mpv-2.dll (recherche, puis build officiel mpv-winbuild-cmake)
-        shell: pwsh
-        run: |
-          $roots = @("C:\ProgramData\chocolatey","C:\Program Files","C:\Program Files (x86)","$env:LOCALAPPDATA\Programs","C:\ProgramData")
-          $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" $roots -ErrorAction SilentlyContinue | Select-Object -First 1
+          # Source 3 : chocolatey
           if (-not $dll) {
-            $url = gh api repos/mpv-player/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("x86_64.*\\.7z$")) | .browser_download_url' | Select-Object -First 1
-            if (-not $url) { throw "Aucun build mpv x86_64 trouve" }
-            Invoke-WebRequest $url -OutFile mpv.7z
-            & "C:\Program Files\7-Zip\7z.exe" x mpv.7z -ompv_pkg -y | Out-Null
-            $dll = Get-ChildItem -Recurse -Include "mpv-2.dll","libmpv-2.dll" "mpv_pkg" -ErrorAction SilentlyContinue | Select-Object -First 1
+            choco install mpv -y --no-progress 2>$null
+            $dll = Find-MpvDll $roots
+            if ($dll) { Write-Host "Trouve (choco): $($dll.FullName)" }
           }
-          if (-not $dll) { throw "mpv-2.dll introuvable" }
+
+          # Source 4 : build SourceForge mpv-player-windows 64 bits (contient mpv-2.dll)
+          if (-not $dll) {
+            Write-Host "Telechargement du build SourceForge 64 bits..."
+            Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/64/latest/download" -OutFile mpv64.7z -UseBasicParsing
+            New-Item -ItemType Directory -Force mpv_src | Out-Null
+            tar -xf mpv64.7z -C mpv_src 2>$null   # bsdtar (tar.exe Windows) lit le 7z
+            $dll = Find-MpvDll @("mpv_src")
+            if ($dll) { Write-Host "Trouve (SourceForge): $($dll.FullName)" }
+          }
+
+          # Source 5 : mpv-winbuild-cmake via gh (authentifie par le token Actions)
+          if (-not $dll) {
+            Write-Host "Repli sur mpv-winbuild-cmake..."
+            $url = gh api repos/mpv-player/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("x86_64.*\.7z$")) | .browser_download_url' | Select-Object -First 1
+            if ($url) {
+              Invoke-WebRequest -Uri $url -OutFile mpv_wb.7z -UseBasicParsing
+              New-Item -ItemType Directory -Force mpv_wb | Out-Null
+              tar -xf mpv_wb.7z -C mpv_wb 2>$null
+              $dll = Find-MpvDll @("mpv_wb")
+              if ($dll) { Write-Host "Trouve (winbuild-cmake): $($dll.FullName)" }
+            }
+          }
+
+          if (-not $dll) { throw "mpv-2.dll introuvable apres toutes les sources" }
           echo "MPV_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
-          Write-Host "DLL libmpv utilisee: $($dll.FullName)"
+          Write-Host "DLL libmpv retenue: $($dll.FullName)"
 
       - name: Installer dependances Python + PyInstaller
         run: |
@@ -59,6 +110,7 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onefile --add-binary "$env:MPV_DLL;." main.py
+          if (-not (Test-Path dist/MultiAudioPlayer.exe)) { throw "MultiAudioPlayer.exe non genere" }
 
       - name: Preparer le zip (exe + dll)
         shell: pwsh
@@ -67,6 +119,14 @@ jobs:
           Copy-Item dist/MultiAudioPlayer.exe pkg/
           Copy-Item $env:MPV_DLL pkg/
           Compress-Archive -Path pkg/* -DestinationPath MultiAudioPlayer-windows.zip -Force
+
+      - name: Archiver l'exe comme artefact Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiAudioPlayer-windows
+          path: |
+            dist/MultiAudioPlayer.exe
+            MultiAudioPlayer-windows.zip
 
       - name: Publier la release avec l'exe
         env:
