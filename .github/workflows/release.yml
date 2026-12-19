@@ -1,4 +1,4 @@
-name: Release Windows .exe
+name: Release Windows .exe (auto-incremente : v1.1, v1.2, ...)
 
 on:
   push:
@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version de la release (ex: v1.0.0)"
+        description: "Version forcée (ex: v2.0) — laisser vide pour l'auto-incrément"
         required: false
-        default: "v1.0.0"
+        default: ""
 
 permissions:
   contents: write
@@ -21,10 +21,6 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      # ------------------------------------------------------------------
-      # Checkout manuel avec retries (le run #2 avait plante ici sur un
-      # timeout reseau de actions/checkout).
-      # ------------------------------------------------------------------
       - name: Checkout du code (git clone avec retries)
         shell: pwsh
         env:
@@ -49,12 +45,6 @@ jobs:
         with:
           python-version: "3.11"
 
-      # ------------------------------------------------------------------
-      # libmpv officielle : on interroge l'API GitHub au moment du build
-      # pour trouver le vrai asset "libmpv-*x86_64*lgpl*.zip" de la derniere
-      # release de mpv-player/mpv. Plus de hash/URL en dur (cause des
-      # echecs precedents). Fallbacks sur des tags connus si l'API lâche.
-      # ------------------------------------------------------------------
       - name: Telecharger libmpv officielle (asset dynamique via API GitHub)
         shell: pwsh
         env:
@@ -62,8 +52,6 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $assetUrl = $null
-
-          # 1) Recherche dynamique via l'API GitHub (release "latest")
           for ($i = 1; $i -le 4; $i++) {
             try {
               $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.tag_name, (.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url)' 2>$null
@@ -78,8 +66,6 @@ jobs:
               Start-Sleep -Seconds 15
             }
           }
-
-          # 2) Fallbacks sur des tags connus si l'API n'a rien renvoye
           if (-not $assetUrl) {
             $candidates = @(
               "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip",
@@ -93,15 +79,12 @@ jobs:
               } catch { Write-Host "Fallback indisponible: $c" }
             }
           }
-
           if (-not $assetUrl) { throw "Aucun asset libmpv x86_64 lgpl trouve (API + fallbacks)" }
-
-          # 3) Telechargement avec retries
           $ok = $false
           for ($i = 1; $i -le 5; $i++) {
             try {
               Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
-              if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "zip trop petit ($(Get-Item libmpv.zip).Length octets) - download probablement tronque" }
+              if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "zip trop petit - download probablement tronque" }
               $ok = $true
               Write-Host "Telechargement OK ($(Get-Item libmpv.zip).Length octets, tentative $i)"
               break
@@ -111,18 +94,15 @@ jobs:
             }
           }
           if (-not $ok) { throw "Telechargement de libmpv impossible apres 5 tentatives" }
-
-          # 4) Extraction + localisation de la DLL
           Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
           $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
                  Sort-Object Length -Descending | Select-Object -First 1
           if (-not $dll) { throw "libmpv-2.dll absent du zip telecharge" }
-          # python-mpv charge "mpv-2.dll" sur Windows : on fournit les deux noms
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\mpv-2.dll"
           Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\libmpv-2.dll"
           echo "MPV_DLL=$env:GITHUB_WORKSPACE\mpv-2.dll" >> $env:GITHUB_ENV
           echo "MPV_DLL_ALT=$env:GITHUB_WORKSPACE\libmpv-2.dll" >> $env:GITHUB_ENV
-          Write-Host "libmpv prete: $($dll.FullName) ($(Get-Item $dll.FullName).Length octets)"
+          Write-Host "libmpv prete: $($dll.FullName)"
 
       - name: Installer dependances Python + PyInstaller (avec retries)
         run: |
@@ -161,30 +141,36 @@ jobs:
           retention-days: 30
 
       # ------------------------------------------------------------------
-      # Release avec retries (le reseau du runner peut lacher).
+      # NOUVELLE release à chaque push : on calcule le prochain tag vX.Y
+      # (v1.0.0 -> v1.1 -> v1.2 ...). Les releases existantes ne sont
+      # JAMAIS modifiées ni supprimées.
       # ------------------------------------------------------------------
-      - name: Publier la release avec l'exe
+      - name: Calculer la version et publier une NOUVELLE release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.version || 'v1.0.0' }}
         shell: pwsh
         run: |
-          function Invoke-WithRetry([scriptblock]$block, [int]$tries = 5) {
-            for ($i = 1; $i -le $tries; $i++) {
-              try { & $block; return } catch {
-                Write-Host "Tentative $i : $($_.Exception.Message) - retry dans 20s..."
-                Start-Sleep -Seconds 20
-              }
+          $ErrorActionPreference = "Stop"
+          $repo = "${{ github.repository }}"
+          $forced = "${{ github.event.inputs.version }}".Trim()
+          if ($forced -ne "") {
+            $tag = $forced
+            Write-Host "Version forcee par input: $tag"
+          } else {
+            # Tags existants au format vX.Y (on ignore vX.Y.Z et v1.0.0)
+            $tags = gh api "repos/$repo/tags?per_page=100" --jq '.[].name' |
+                    Where-Object { $_ -match '^v\d+\.\d+$' }
+            $latest = $tags | Sort-Object { [version]($_.TrimStart('v')) } | Select-Object -Last 1
+            if (-not $latest) {
+              $tag = "v1.1"
+            } else {
+              $parts = $latest.TrimStart('v') -split '\.'
+              $tag = "v$($parts[0]).$([int]$parts[1] + 1)"
             }
-            throw "Echec apres $tries tentatives"
+            Write-Host "Dernier tag vX.Y: '$latest' -> nouvelle release: $tag"
           }
-          $tag = $env:TAG
-          Invoke-WithRetry {
-            if (-not (gh release view $tag 2>$null)) {
-              gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, libmpv embarquee) + zip avec les DLL separees."
-            }
-          }
-          Invoke-WithRetry {
-            gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
-          }
+          $notes = "Lecteur video multi-pistes audio (PySide6 + python-mpv + lavfi-complex/amix). Build Windows x64 automatique : MultiAudioPlayer.exe (onefile, libmpv embarquee) + zip avec les DLL separees. Les releases precedentes restent intactes."
+          gh release create $tag --target ${{ github.sha }} --title "MultiAudioPlayer $tag" --notes $notes
+          gh release upload $tag dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip --clobber
           gh release view $tag --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
+          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV

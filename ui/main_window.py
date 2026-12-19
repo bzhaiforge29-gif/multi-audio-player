@@ -1,14 +1,13 @@
-"""Fenêtre principale : assemble vidéo, contrôles, panneau audio, menus,
-raccourcis clavier et drag & drop."""
+"""Fenêtre principale : vidéo centrée + barre de contrôles flottante en verre,
+dock latéral « Mixage audio », menus, raccourcis et drag & drop."""
 from __future__ import annotations
 
 import os
-import traceback
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDockWidget, QFileDialog, QGridLayout,
+                               QMainWindow, QWidget)
 
 from player.backend import MpvBackend, VIDEO_EXTS
 from player.mixer import AudioMixer
@@ -23,29 +22,33 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("MultiAudio Player")
-        self.resize(1000, 620)
+        self.resize(1080, 640)
         self.setAcceptDrops(True)
 
         # --- moteur + mixeur ---
         self.backend = MpvBackend()
         self.mixer = AudioMixer(self.backend)
 
-        # --- widgets ---
+        # --- zone vidéo + barre flottante superposée (même cellule) ---
         self.video = VideoWidget()
         self.controls = ControlsBar()
+        self.controls.setMaximumWidth(860)
+
         central = QWidget()
-        vbox = QVBoxLayout(central)
-        vbox.setContentsMargins(0, 0, 0, 0)
-        vbox.setSpacing(0)
-        vbox.addWidget(self.video, 1)
-        vbox.addWidget(self.controls)
+        grid = QGridLayout(central)
+        grid.setContentsMargins(14, 14, 14, 14)
+        grid.setSpacing(0)
+        grid.addWidget(self.video, 0, 0)
+        grid.addWidget(self.controls, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
         self.setCentralWidget(central)
 
+        # --- dock pistes audio ---
         self.audio_panel = AudioPanel()
-        dock = QDockWidget("🎚 Pistes audio", self)
+        dock = QDockWidget("🎚  Mixage audio", self)
         dock.setObjectName("audioDock")
         dock.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
         dock.setWidget(self.audio_panel)
+        dock.setMinimumWidth(360)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
 
         # --- menu ---
@@ -59,14 +62,14 @@ class MainWindow(QMainWindow):
         menu.addAction(open_act)
         menu.addAction(quit_act)
 
-        # --- raccourcis clavier ---
+        # --- raccourcis ---
         QShortcut(QKeySequence("Space"), self, activated=self.backend.toggle_pause)
         QShortcut(QKeySequence("F"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence("Left"), self, activated=lambda: self.backend.seek_relative(-5))
         QShortcut(QKeySequence("Right"), self, activated=lambda: self.backend.seek_relative(5))
         QShortcut(QKeySequence("O"), self, activated=self.open_file_dialog)
 
-        # --- connexions backend -> UI ---
+        # --- backend -> UI ---
         self.backend.position_changed.connect(self.controls.set_position)
         self.backend.duration_changed.connect(self.controls.set_duration)
         self.backend.pause_changed.connect(self.controls.set_paused)
@@ -74,12 +77,14 @@ class MainWindow(QMainWindow):
         self.backend.eof_reached.connect(lambda: self.controls.set_paused(True))
         self.backend.audio_tracks_changed.connect(self._on_audio_tracks)
 
-        # --- connexions UI -> backend ---
+        # --- UI -> backend ---
         self.controls.play_pause_clicked.connect(self.backend.toggle_pause)
         self.controls.stop_clicked.connect(self.backend.stop)
         self.controls.seek_requested.connect(self.backend.seek)
         self.controls.volume_changed.connect(self.backend.set_volume)
         self.controls.fullscreen_clicked.connect(self.toggle_fullscreen)
+        self.controls.open_clicked.connect(self.open_file_dialog)
+        self.video.double_clicked.connect(self.toggle_fullscreen)
         self.audio_panel.tracks_changed.connect(self.mixer.schedule_apply)
         self.mixer.mix_applied.connect(self._on_mix_applied)
 
@@ -92,14 +97,13 @@ class MainWindow(QMainWindow):
         self.backend.set_volume(self.controls.volume_slider.value())
 
     # ------------------------------------------------------------------ #
-    #  Fichier                                                            #
-    # ------------------------------------------------------------------ #
     def open_file_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Ouvrir une vidéo", "", VIDEO_FILTER)
         if path:
             self.load_file(path)
 
     def load_file(self, path: str) -> None:
+        self.video.overlay.hide()  # la vidéo prend la place de l'indice de drop
         self.backend.load(path)
 
     def _on_file_loaded(self, path: str) -> None:
@@ -107,23 +111,13 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{name} — MultiAudio Player")
 
     def _on_audio_tracks(self, raw_tracks: list[dict]) -> None:
-        """Nouvelles pistes détectées au chargement du fichier.
-
-        Ordre important : on met d'abord à jour le PANNEAU (les pistes
-        doivent être visibles quoi qu'il arrive), puis on applique le mix
-        dans un try/except pour qu'une erreur de mix ne masque jamais
-        l'affichage des pistes."""
+        # Panneau d'abord, mix ensuite : une erreur de mix ne masque jamais les pistes.
         self.mixer.set_tracks(raw_tracks)
         self.audio_panel.set_tracks(self.mixer.tracks)
-        try:
-            # Toutes les pistes sont cochées par défaut → le mix complet
-            # (amix de toutes les pistes) est actif dès le chargement.
-            self.mixer.apply()
-        except Exception:
-            traceback.print_exc()
+        self.mixer.apply()
         n = len(raw_tracks)
         if n:
-            self.statusBar().showMessage(f"{n} piste(s) audio détectée(s) — mix actif")
+            self.statusBar().showMessage(f"{n} piste(s) audio détectée(s) — mix automatique actif")
         else:
             self.statusBar().showMessage("Aucune piste audio dans ce fichier")
 
@@ -134,8 +128,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"🎚 Mix de {count} piste(s) actif")
 
     # ------------------------------------------------------------------ #
-    #  Divers                                                             #
-    # ------------------------------------------------------------------ #
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
             self.showNormal()
@@ -143,19 +135,19 @@ class MainWindow(QMainWindow):
             self.showFullScreen()
 
     # --- drag & drop ---
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls() and self._first_video_url(event.mimeData().urls()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event) -> None:
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls() and self._first_video_url(event.mimeData().urls()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event) -> None:  # noqa: N802
         url = self._first_video_url(event.mimeData().urls())
         if url:
             self.load_file(url.toLocalFile())

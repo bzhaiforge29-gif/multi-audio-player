@@ -9,11 +9,12 @@ from player.tracks import AudioTrack
 
 
 class AudioTrackRow(QWidget):
-    """Une ligne = une piste audio."""
-    changed = Signal()   # émis à chaque modification (checkbox, slider, mute, solo)
+    """Une ligne = une piste audio (verre + halo au survol)."""
+    changed = Signal()
 
     def __init__(self, track: AudioTrack, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("trackRow")
         self.track = track
 
         self.check = QCheckBox(track.label)
@@ -23,22 +24,24 @@ class AudioTrackRow(QWidget):
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(0, 100)
         self.slider.setValue(track.volume)
-        self.slider.setFixedWidth(110)
+        self.slider.setFixedWidth(100)
+        self.slider.setToolTip("Volume individuel de la piste")
 
         self.mute_btn = QPushButton("M")
         self.mute_btn.setCheckable(True)
         self.mute_btn.setChecked(track.muted)
-        self.mute_btn.setFixedWidth(34)
+        self.mute_btn.setFixedWidth(32)
         self.mute_btn.setToolTip("Mute (volume 0, le slider garde sa valeur)")
 
         self.solo_btn = QPushButton("S")
         self.solo_btn.setCheckable(True)
         self.solo_btn.setChecked(track.solo)
-        self.solo_btn.setFixedWidth(34)
+        self.solo_btn.setFixedWidth(32)
         self.solo_btn.setToolTip("Solo : ne mixer que cette piste")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 2, 6, 2)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
         layout.addWidget(self.check, 1)
         layout.addWidget(QLabel("Vol"))
         layout.addWidget(self.slider)
@@ -67,30 +70,30 @@ class AudioTrackRow(QWidget):
         self.changed.emit()
 
     def set_interactive(self, on: bool) -> None:
-        """Un solo actif désactive les contrôles des autres pistes."""
         self.check.setEnabled(on)
         self.slider.setEnabled(on)
 
 
 class AudioPanel(QWidget):
     """Liste scrollable des pistes audio."""
-    tracks_changed = Signal()   # -> le mixer doit reconstruire le graphe (debouncé)
+    tracks_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("audioPanel")
         self._rows: list[AudioTrackRow] = []
         self._inner = QWidget()
         self._layout = QVBoxLayout(self._inner)
         self._layout.setAlignment(Qt.AlignTop)
+        self._layout.setSpacing(6)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setWidget(self._inner)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(8, 8, 8, 8)
         outer.addWidget(scroll)
 
     def set_tracks(self, tracks: list[AudioTrack]) -> None:
-        # Vide l'ancien contenu
         while self._layout.count():
             item = self._layout.takeAt(0)
             w = item.widget()
@@ -101,8 +104,7 @@ class AudioPanel(QWidget):
             self._layout.addWidget(QLabel("Aucune piste audio détectée."))
             return
         for t in tracks:
-            # Chaque nouveau fichier commence avec toutes ses pistes incluses.
-            t.enabled = True
+            t.enabled = True  # chaque nouveau fichier démarre avec toutes les pistes mixées
             row = AudioTrackRow(t)
             row.changed.connect(self._on_row_changed)
             self._layout.addWidget(row)

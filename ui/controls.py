@@ -1,83 +1,120 @@
-"""Barre de contrôles : lecture/pause, stop, seek, temps, volume global, plein écran."""
+"""Barre de contrôles flottante en verre : lecture, stop, progression, volume, plein écran."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QWidget
 
 
-def format_time(seconds: float) -> str:
+def fmt_time(seconds: float) -> str:
     seconds = max(0, int(seconds))
-    m, s = divmod(seconds, 60)
-    h, m = divmod(m, 60)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
 class ControlsBar(QWidget):
     play_pause_clicked = Signal()
     stop_clicked = Signal()
-    seek_requested = Signal(float)   # position absolue (s)
-    volume_changed = Signal(int)     # 0-100
+    seek_requested = Signal(float)     # position visée en secondes
+    volume_changed = Signal(int)       # 0-100
     fullscreen_clicked = Signal()
+    open_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("controlsBar")
         self._duration = 0.0
+        self._position = 0.0
+        self._seeking = False
+
+        self.open_btn = QPushButton("📂")
+        self.open_btn.setToolTip("Ouvrir une vidéo (O)")
+        self.open_btn.setFixedSize(38, 38)
 
         self.play_btn = QPushButton("▶")
-        self.play_btn.setFixedWidth(44)
-        self.stop_btn = QPushButton("■")
-        self.stop_btn.setFixedWidth(44)
+        self.play_btn.setObjectName("playBtn")
+        self.play_btn.setToolTip("Lecture / Pause (Espace)")
+        self.play_btn.setFixedSize(44, 44)
+
+        self.stop_btn = QPushButton("⏹")
+        self.stop_btn.setToolTip("Stop")
+        self.stop_btn.setFixedSize(38, 38)
+
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("timeLabel")
 
-        self.seek_slider = QSlider(Qt.Horizontal)
-        self.seek_slider.setRange(0, 1000)
+        self.progress = QSlider(Qt.Horizontal)
+        self.progress.setObjectName("progressSlider")
+        self.progress.setRange(0, 1000)
+        self.progress.setToolTip("Progression — glissez pour naviguer")
 
+        self.vol_icon = QLabel("🔊")
         self.volume_slider = QSlider(Qt.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(80)
         self.volume_slider.setFixedWidth(110)
+        self.volume_slider.setToolTip("Volume global")
 
         self.fs_btn = QPushButton("⛶")
-        self.fs_btn.setFixedWidth(44)
+        self.fs_btn.setToolTip("Plein écran (F) — double-clic sur la vidéo aussi")
+        self.fs_btn.setFixedSize(38, 38)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+        layout.addWidget(self.open_btn)
         layout.addWidget(self.play_btn)
         layout.addWidget(self.stop_btn)
         layout.addWidget(self.time_label)
-        layout.addWidget(self.seek_slider, 1)
-        layout.addWidget(QLabel("🔊"))
+        layout.addWidget(self.progress, 1)
+        layout.addWidget(self.vol_icon)
         layout.addWidget(self.volume_slider)
         layout.addWidget(self.fs_btn)
 
         self.play_btn.clicked.connect(self.play_pause_clicked)
         self.stop_btn.clicked.connect(self.stop_clicked)
         self.fs_btn.clicked.connect(self.fullscreen_clicked)
+        self.open_btn.clicked.connect(self.open_clicked)
         self.volume_slider.valueChanged.connect(self.volume_changed)
-        # On ne cherche que quand l'utilisateur relâche le slider
-        self.seek_slider.sliderReleased.connect(self._on_seek_released)
 
-    def _on_seek_released(self) -> None:
+        self.progress.sliderPressed.connect(self._on_seek_start)
+        self.progress.sliderMoved.connect(self._on_seek_move)
+        self.progress.sliderReleased.connect(self._on_seek_end)
+
+    # ------------------------------------------------------------------ #
+    #  Seek : on bloque les mises à jour pendant le drag pour éviter      #
+    #  que la lecture "rattrape" le curseur.                              #
+    # ------------------------------------------------------------------ #
+    def _on_seek_start(self) -> None:
+        self._seeking = True
+
+    def _on_seek_move(self, value: int) -> None:
         if self._duration > 0:
-            self.seek_requested.emit(self._duration * self.seek_slider.value() / 1000.0)
+            pos = value / 1000.0 * self._duration
+            self.time_label.setText(f"{fmt_time(pos)} / {fmt_time(self._duration)}")
+
+    def _on_seek_end(self) -> None:
+        self._seeking = False
+        if self._duration > 0:
+            self.seek_requested.emit(self.progress.value() / 1000.0 * self._duration)
+
+    # ------------------------------------------------------------------ #
+    #  Mises à jour depuis le backend                                     #
+    # ------------------------------------------------------------------ #
+    def set_position(self, pos: float) -> None:
+        self._position = pos
+        if not self._seeking and self._duration > 0:
+            self.progress.blockSignals(True)
+            self.progress.setValue(int(pos / self._duration * 1000))
+            self.progress.blockSignals(False)
+        self._update_time_label()
 
     def set_duration(self, duration: float) -> None:
-        self._duration = duration
-        self._refresh_time()
-
-    def set_position(self, position: float) -> None:
-        if not self.seek_slider.isSliderDown() and self._duration > 0:
-            self.seek_slider.setValue(int(1000 * position / self._duration))
-        self._refresh_time(position)
-
-    def _refresh_time(self, position: float | None = None) -> None:
-        if position is None:
-            try:
-                position = self._duration * self.seek_slider.value() / 1000.0
-            except Exception:
-                position = 0.0
-        self.time_label.setText(f"{format_time(position)} / {format_time(self._duration)}")
+        self._duration = max(0.0, duration)
+        self._update_time_label()
 
     def set_paused(self, paused: bool) -> None:
         self.play_btn.setText("▶" if paused else "⏸")
+
+    def _update_time_label(self) -> None:
+        self.time_label.setText(f"{fmt_time(self._position)} / {fmt_time(self._duration)}")
