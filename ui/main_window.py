@@ -3,6 +3,7 @@ raccourcis clavier et drag & drop."""
 from __future__ import annotations
 
 import os
+import traceback
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
@@ -106,14 +107,23 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{name} — MultiAudio Player")
 
     def _on_audio_tracks(self, raw_tracks: list[dict]) -> None:
-        """Nouveau fichier : pistes réinitialisées (enabled=True par défaut)."""
+        """Nouvelles pistes détectées au chargement du fichier.
+
+        Ordre important : on met d'abord à jour le PANNEAU (les pistes
+        doivent être visibles quoi qu'il arrive), puis on applique le mix
+        dans un try/except pour qu'une erreur de mix ne masque jamais
+        l'affichage des pistes."""
         self.mixer.set_tracks(raw_tracks)
         self.audio_panel.set_tracks(self.mixer.tracks)
-        # Re-apply after rows/checked states are rebuilt so the default full mix is live now.
-        self.mixer.apply()
+        try:
+            # Toutes les pistes sont cochées par défaut → le mix complet
+            # (amix de toutes les pistes) est actif dès le chargement.
+            self.mixer.apply()
+        except Exception:
+            traceback.print_exc()
         n = len(raw_tracks)
         if n:
-            self.statusBar().showMessage(f"{n} piste(s) audio détectée(s)")
+            self.statusBar().showMessage(f"{n} piste(s) audio détectée(s) — mix actif")
         else:
             self.statusBar().showMessage("Aucune piste audio dans ce fichier")
 

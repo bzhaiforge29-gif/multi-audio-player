@@ -78,7 +78,12 @@ class AudioMixer(QObject):
 
     # ------------------------------------------------------------------ #
     def set_tracks(self, raw_tracks: list[dict]) -> None:
-        """Nouveau fichier : on reconstruit la liste des pistes puis le graphe."""
+        """Nouveau fichier : on reconstruit la liste des pistes.
+
+        ⚠️ On n'applique PAS le graphe ici : c'est la fenêtre qui met d'abord
+        à jour le panneau (pour que les pistes soient toujours visibles), puis
+        appelle apply() elle-même.
+        """
         self.tracks = [
             AudioTrack(
                 id=int(t["id"]),
@@ -89,7 +94,6 @@ class AudioMixer(QObject):
             for t in raw_tracks
         ]
         self._vid = self.backend.current_video_id()
-        self.apply()
 
     def schedule_apply(self) -> None:
         """Appelé à chaque interaction (checkbox/slider/bouton) : debouncé."""
