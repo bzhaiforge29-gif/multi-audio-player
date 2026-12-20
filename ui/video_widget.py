@@ -1,4 +1,5 @@
-"""Zone vidéo noire avec indice de drop en état vide + double-clic plein écran."""
+"""Zone vidéo : cadre noir arrondi, état vide « carte de drop » centrée,
+halo cyan pendant un drag & drop, double-clic = plein écran."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -11,17 +12,46 @@ class VideoWidget(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("videoArea")
-        self.setStyleSheet(
-            "#videoArea { background-color: #000; border-radius: 14px; }"
-        )
         self.setMinimumSize(320, 180)
 
-        self.overlay = QLabel("🎬  Dépose un fichier vidéo ici", self)
-        self.overlay.setObjectName("dropHint")
-        self.overlay.setAlignment(Qt.AlignCenter)
+        # Carte centrale affichée tant qu'aucune vidéo n'est chargée.
+        self.overlay = QWidget(self)
+        self.overlay.setObjectName("dropCard")
         self.overlay.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+        icon = QLabel("🎬", self.overlay)
+        icon.setObjectName("dropIcon")
+        icon.setAlignment(Qt.AlignCenter)
+
+        title = QLabel("Dépose une vidéo ici", self.overlay)
+        title.setObjectName("dropTitle")
+        title.setAlignment(Qt.AlignCenter)
+
+        sub = QLabel("ou Fichier → Ouvrir… (O)", self.overlay)
+        sub.setObjectName("dropSub")
+        sub.setAlignment(Qt.AlignCenter)
+
+        overlay_layout = QVBoxLayout(self.overlay)
+        overlay_layout.setContentsMargins(36, 28, 36, 28)
+        overlay_layout.setSpacing(6)
+        overlay_layout.addWidget(icon)
+        overlay_layout.addWidget(title)
+        overlay_layout.addWidget(sub)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(self.overlay)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.overlay, 0, Qt.AlignCenter)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt)
+        # La carte de drop reste centrée et compacte quelle que soit la taille.
+        self.overlay.setFixedSize(min(420, self.width() - 60), min(190, self.height() - 60))
+        super().resizeEvent(event)
+
+    def set_drag_active(self, on: bool) -> None:
+        """Halo cyan sur la zone vidéo pendant un drag & drop."""
+        self.setProperty("drag", "true" if on else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt)
         self.double_clicked.emit()

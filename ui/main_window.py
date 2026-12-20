@@ -1,5 +1,5 @@
-"""Fenêtre principale : vidéo centrée + barre de contrôles flottante en verre,
-dock latéral « Mixage audio », menus, raccourcis et drag & drop."""
+"""Fenêtre principale : vidéo centrée + barre de contrôles flottante,
+dock latéral « pistes audio », menus, raccourcis, drag & drop avec halo."""
 from __future__ import annotations
 
 import os
@@ -22,7 +22,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("MultiAudio Player")
-        self.resize(1080, 640)
+        self.resize(1120, 680)
+        self.setMinimumSize(760, 460)
         self.setAcceptDrops(True)
 
         # --- moteur + mixeur ---
@@ -32,7 +33,7 @@ class MainWindow(QMainWindow):
         # --- zone vidéo + barre flottante superposée (même cellule) ---
         self.video = VideoWidget()
         self.controls = ControlsBar()
-        self.controls.setMaximumWidth(860)
+        self.controls.setMaximumWidth(900)
 
         central = QWidget()
         grid = QGridLayout(central)
@@ -47,8 +48,11 @@ class MainWindow(QMainWindow):
         dock = QDockWidget("🎚  Mixage audio", self)
         dock.setObjectName("audioDock")
         dock.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
+        dock.setFeatures(QDockWidget.DockWidgetClosable
+                         | QDockWidget.DockWidgetMovable
+                         | QDockWidget.DockWidgetFloatable)
         dock.setWidget(self.audio_panel)
-        dock.setMinimumWidth(360)
+        dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
 
         # --- menu ---
@@ -103,7 +107,8 @@ class MainWindow(QMainWindow):
             self.load_file(path)
 
     def load_file(self, path: str) -> None:
-        self.video.overlay.hide()  # la vidéo prend la place de l'indice de drop
+        self.video.overlay.hide()  # la vidéo prend la place de la carte de drop
+        self.video.set_drag_active(False)
         self.backend.load(path)
 
     def _on_file_loaded(self, path: str) -> None:
@@ -134,9 +139,10 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
 
-    # --- drag & drop ---
+    # --- drag & drop (avec halo cyan sur la zone vidéo) ---
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls() and self._first_video_url(event.mimeData().urls()):
+            self.video.set_drag_active(True)
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -146,6 +152,10 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
         else:
             event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self.video.set_drag_active(False)
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:  # noqa: N802
         url = self._first_video_url(event.mimeData().urls())

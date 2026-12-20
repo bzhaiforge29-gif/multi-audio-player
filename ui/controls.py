@@ -1,4 +1,9 @@
-"""Barre de contrôles flottante en verre : lecture, stop, progression, volume, plein écran."""
+"""Barre de contrôles flottante en verre fumé.
+
+Une seule rangée, bien aérée :  ouvrir | lecture | stop | temps | progression
+| volume global | plein écran. Le bouton lecture est la pilule dégradée,
+c'est le seul élément « fort » de la barre.
+"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -26,19 +31,22 @@ class ControlsBar(QWidget):
         self._duration = 0.0
         self._position = 0.0
         self._seeking = False
+        self._last_volume = 80
 
         self.open_btn = QPushButton("📂")
+        self.open_btn.setObjectName("iconBtn")
         self.open_btn.setToolTip("Ouvrir une vidéo (O)")
-        self.open_btn.setFixedSize(38, 38)
+        self.open_btn.setFixedSize(40, 40)
 
         self.play_btn = QPushButton("▶")
         self.play_btn.setObjectName("playBtn")
         self.play_btn.setToolTip("Lecture / Pause (Espace)")
-        self.play_btn.setFixedSize(44, 44)
+        self.play_btn.setFixedSize(52, 52)
 
         self.stop_btn = QPushButton("⏹")
+        self.stop_btn.setObjectName("iconBtn")
         self.stop_btn.setToolTip("Stop")
-        self.stop_btn.setFixedSize(38, 38)
+        self.stop_btn.setFixedSize(40, 40)
 
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("timeLabel")
@@ -48,26 +56,31 @@ class ControlsBar(QWidget):
         self.progress.setRange(0, 1000)
         self.progress.setToolTip("Progression — glissez pour naviguer")
 
-        self.vol_icon = QLabel("🔊")
+        self.vol_btn = QPushButton("🔊")
+        self.vol_btn.setObjectName("iconBtn")
+        self.vol_btn.setToolTip("Volume global — cliquez pour couper / rétablir le son")
+        self.vol_btn.setFixedSize(40, 40)
+
         self.volume_slider = QSlider(Qt.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(80)
-        self.volume_slider.setFixedWidth(110)
+        self.volume_slider.setFixedWidth(100)
         self.volume_slider.setToolTip("Volume global")
 
         self.fs_btn = QPushButton("⛶")
+        self.fs_btn.setObjectName("iconBtn")
         self.fs_btn.setToolTip("Plein écran (F) — double-clic sur la vidéo aussi")
-        self.fs_btn.setFixedSize(38, 38)
+        self.fs_btn.setFixedSize(40, 40)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(10)
         layout.addWidget(self.open_btn)
         layout.addWidget(self.play_btn)
         layout.addWidget(self.stop_btn)
         layout.addWidget(self.time_label)
         layout.addWidget(self.progress, 1)
-        layout.addWidget(self.vol_icon)
+        layout.addWidget(self.vol_btn)
         layout.addWidget(self.volume_slider)
         layout.addWidget(self.fs_btn)
 
@@ -75,11 +88,30 @@ class ControlsBar(QWidget):
         self.stop_btn.clicked.connect(self.stop_clicked)
         self.fs_btn.clicked.connect(self.fullscreen_clicked)
         self.open_btn.clicked.connect(self.open_clicked)
-        self.volume_slider.valueChanged.connect(self.volume_changed)
+        self.volume_slider.valueChanged.connect(self._on_volume_slider)
+        self.vol_btn.clicked.connect(self._on_toggle_mute)
 
         self.progress.sliderPressed.connect(self._on_seek_start)
         self.progress.sliderMoved.connect(self._on_seek_move)
         self.progress.sliderReleased.connect(self._on_seek_end)
+
+    # ------------------------------------------------------------------ #
+    #  Volume global : clic sur l'icône = mute / rétablir                #
+    # ------------------------------------------------------------------ #
+    def _on_volume_slider(self, value: int) -> None:
+        if value > 0:
+            self._last_volume = value
+            self.vol_btn.setText("🔊")
+        else:
+            self.vol_btn.setText("🔇")
+        self.volume_changed.emit(value)
+
+    def _on_toggle_mute(self) -> None:
+        if self.volume_slider.value() > 0:
+            self._last_volume = self.volume_slider.value()
+            self.volume_slider.setValue(0)   # émet volume_changed(0)
+        else:
+            self.volume_slider.setValue(self._last_volume or 80)
 
     # ------------------------------------------------------------------ #
     #  Seek : on bloque les mises à jour pendant le drag pour éviter      #
