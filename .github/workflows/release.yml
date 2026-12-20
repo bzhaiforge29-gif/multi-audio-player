@@ -41,7 +41,12 @@ jobs:
               Start-Sleep -Seconds 15
             }
           }
-          if (-not $assetUrl) { throw "No official x86_64 LGPL libmpv ZIP found in mpv latest release" }
+          if (-not $assetUrl) {
+            Write-Host "Fallback: scanning recent mpv releases for a libmpv x86_64 zip"
+            $rels = gh api "repos/mpv-player/mpv/releases?per_page=10" --jq '.[].assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+            if ($rels) { $assetUrl = ($rels | Select-Object -First 1).Trim() }
+          }
+          if (-not $assetUrl) { throw "No official x86_64 LGPL libmpv ZIP found in mpv releases" }
           Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
           if ((Get-Item libmpv.zip).Length -lt 1000000) { throw "Downloaded libmpv ZIP is unexpectedly small" }
           Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
@@ -110,23 +115,62 @@ jobs:
           echo "Latest matching tag: ${latest}; next release: ${tag}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
-      - name: Create new tag and release with executable
+      - name: Create new release with executable (gh primary, REST fallback, no git push)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          REPO: bzhaiforge29-gif/multi-audio-player
         shell: bash
         run: |
           set -euo pipefail
-          if gh api "repos/bzhaiforge29-gif/multi-audio-player/releases/tags/${TAG}" >/dev/null 2>&1; then
+          NOTES="Automated Windows x64 build (Web3 glassmorphism UI). Existing releases and tags are left unchanged."
+          FILES=(dist/MultiAudioPlayer.exe MultiAudioPlayer-windows.zip)
+
+          if gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists, nothing to do"
             exit 0
           fi
-          git tag -a "$TAG" "$GITHUB_SHA" -m "Release ${TAG}"
-          git push origin "refs/tags/${TAG}"
-          gh release create "$TAG" \
-            dist/MultiAudioPlayer.exe \
-            MultiAudioPlayer-windows.zip \
-            --target "$GITHUB_SHA" \
-            --title "MultiAudioPlayer ${TAG}" \
-            --notes "Automated Windows x64 build (Web3 glassmorphism UI). Existing releases and tags are left unchanged."
+
+          create_with_gh() {
+            for i in 1 2 3; do
+              echo "gh release create attempt ${i} for ${TAG}"
+              if gh release create "$TAG" "${FILES[@]}" \
+                   --target "$GITHUB_SHA" \
+                   --title "MultiAudioPlayer ${TAG}" \
+                   --notes "$NOTES"; then
+                return 0
+              fi
+              echo "gh release create attempt ${i} failed, retrying after transient-safe sleep"
+              Start-Sleep -Seconds 10 2>/dev/null || sleep 10
+            done
+            return 1
+          }
+
+          create_with_rest_fallback() {
+            echo "Fallback: creating tag/release via GitHub REST API"
+            if ! gh api "repos/${REPO}/git/refs/tags/${TAG}" >/dev/null 2>&1; then
+              gh api --method POST "repos/${REPO}/git/refs" \
+                -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" >/dev/null || true
+            fi
+            rel_json=$(gh api --method POST "repos/${REPO}/releases" \
+              -f "tag_name=${TAG}" -f "target_commitish=${GITHUB_SHA}" \
+              -f "name=MultiAudioPlayer ${TAG}" -f "body=${NOTES}")
+            upload_url=$(printf '%s' "$rel_json" | jq -r '.upload_url' | sed 's/{?name,label}//')
+            for f in "${FILES[@]}"; do
+              echo "Uploading asset $(basename "$f") via REST"
+              curl -fsSL -X POST \
+                -H "Authorization: token ${GH_TOKEN}" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary "@${f}" \
+                "${upload_url}?name=$(basename "$f")"
+            done
+          }
+
+          if create_with_gh; then
+            echo "Release ${TAG} created with gh CLI"
+          else
+            echo "gh CLI path failed; using REST fallback"
+            create_with_rest_fallback
+          fi
+
           gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
