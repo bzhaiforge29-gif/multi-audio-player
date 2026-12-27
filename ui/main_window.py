@@ -34,6 +34,7 @@ from player.crop import (DEFAULT_FPS, PlaybackAction, format_span,
 from player.cut_jobs import CutManager
 from player.cutter import CutResult, default_output_path, probe_media
 from player.mixer import AudioMixer
+from player.version import APP_NAME, __version__
 from ui.audio_panel import AudioPanel
 from ui.backdrop import BackdropMode
 from ui.controls import ControlsBar
@@ -49,7 +50,7 @@ _IN_SEEK_GUARD_S = 0.05     # garde-fou court pour le rattrapage vers « in »
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("MultiAudio Player")
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1120, 720)
         self.setMinimumSize(760, 520)
         self.setAcceptDrops(True)
@@ -227,8 +228,8 @@ class MainWindow(QMainWindow):
         self.glass.set_playing(True)   # le flou vidéo redémarre avec la lecture
 
     def _on_file_loaded(self, path: str) -> None:
-        name = os.path.basename(path) if path else "MultiAudio Player"
-        self.setWindowTitle(f"{name} — MultiAudio Player")
+        name = os.path.basename(path) if path else APP_NAME
+        self.setWindowTitle(f"{name} — {APP_NAME} {__version__}")
         # la borne « end » est une option de lecture : on la réapplique au fichier chargé
         self._apply_playback_range()
 

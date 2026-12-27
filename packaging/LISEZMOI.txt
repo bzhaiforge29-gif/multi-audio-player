@@ -1,0 +1,39 @@
+MultiAudio Player 0.1.0 — lecteur vidéo + crop (Windows 11 x64, portable)
+======================================================================
+
+Lancement
+  Double-clique MultiAudioPlayer.exe.
+  Ouvre un fichier par Ctrl+O, par glisser-déposer, ou :
+      MultiAudioPlayer.exe "C:\chemin\video.mp4"
+
+Contenu de ce dossier
+  MultiAudioPlayer.exe      application (lecteur + verre + barre de crop)
+  mpv-2.dll / libmpv-2.dll  moteur de lecture libmpv (LGPL)
+  bin\ffmpeg.exe            découpe Cut + vignettes (GPL)
+  bin\ffprobe.exe           lecture des métadonnées vidéo (GPL)
+  _internal\                bibliothèques Python / Qt de l'application
+
+Raccourcis
+  Espace        lecture / pause
+  Ctrl+O        ouvrir une vidéo
+  I / O         poser début (In) / fin (Out) sur le curseur
+  Retour arr.   effacer la sélection
+  , / .         image précédente / suivante
+  L             boucle sur la sélection
+  Ctrl+Entrée   Cut (exporte [In, Out] en MP4 H.264/AAC)
+  M / S         muet / solo de la piste audio sélectionnée
+  F             plein écran
+
+Réglages par variables d'environnement
+  MULTIAUDIO_GLASS=0                  désactive le verre et le flou (thème opaque)
+  MULTIAUDIO_BACKDROP=acrylic|mica|off  mode de fond demandé
+  CROP_FFMPEG=C:\chemin\ffmpeg.exe    force un ffmpeg précis (défaut : bin\ffmpeg.exe)
+
+Limitations connues (voir la page de release v0.1.0)
+  - flou vidéo logiciel à 6 Hz sur bande réduite (~1-1,5 % d'un cœur), pas de
+    flou GPU par image ;
+  - backdrop DWM Acrylic/Mica non utilisé (verre applicatif in-app-glass) ;
+  - Cut réencodé en H.264/AAC, clip = durée demandée + 1 image ;
+  - arrêt sur Out : le temps affiché peut rester 1 à 2 images avant Out - 1 image.
+
+Version 0.1.0 — https://github.com/bzhaiforge29-gif/multi-audio-player/releases/tag/v0.1.0

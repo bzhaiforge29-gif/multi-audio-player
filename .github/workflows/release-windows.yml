@@ -1,0 +1,341 @@
+name: Release Windows (lecteur vidéo + crop)
+
+# Construit l'exécutable Windows x64 portable (PyInstaller --onedir + libmpv +
+# ffmpeg embarqués), le teste réellement sur le runner Windows (démarrage +
+# lecture vidéo + Cut via main.py --selftest), publie la release GitHub avec le
+# ZIP, puis retélécharge l'asset publié pour le retester (vérification de bout
+# en bout de la release).
+#
+# Déclenchement : push d'un tag vX.Y.Z (doit correspondre à __version__ dans
+# player/version.py et avoir ses notes dans docs/releases/vX.Y.Z.md), ou manuel.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-win-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build + publication de la release
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      asset: ${{ steps.package.outputs.asset }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Version (manifeste vs tag) et notes de release
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' player/version.py)
+          if [[ -z "$manifest" ]]; then
+            echo "::error::__version__ introuvable dans player/version.py"; exit 1
+          fi
+          tag=""
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then tag="${GITHUB_REF_NAME}"; fi
+          if [[ -z "$tag" ]]; then tag="v${manifest}"; fi
+          if [[ "$tag" != "v${manifest}" ]]; then
+            echo "::error::le tag ${tag} ne correspond pas au manifeste v${manifest} (player/version.py)"
+            exit 1
+          fi
+          if [[ ! -f "docs/releases/${tag}.md" ]]; then
+            echo "::error::notes de release manquantes : docs/releases/${tag}.md"; exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${manifest}" >> "$GITHUB_OUTPUT"
+          echo "Version ${manifest} / tag ${tag}"
+
+      - name: Télécharger libmpv officielle (x86_64, LGPL)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $assetUrl = $null
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+              if ($rel) { $assetUrl = ($rel | Select-Object -First 1).Trim(); break }
+            } catch {
+              Write-Host "mpv API attempt $i failed: $($_.Exception.Message)"
+              Start-Sleep -Seconds 10
+            }
+          }
+          if (-not $assetUrl) {
+            $rels = gh api "repos/mpv-player/mpv/releases?per_page=10" --jq '.[].assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+            if ($rels) { $assetUrl = ($rels | Select-Object -First 1).Trim() }
+          }
+          if (-not $assetUrl) { throw "Aucun ZIP libmpv x86_64 LGPL dans les releases mpv" }
+          Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
+          Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
+          $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
+                 Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll absent de l'archive" }
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\\mpv-2.dll"
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\\libmpv-2.dll"
+          "MPV_DLL=$env:GITHUB_WORKSPACE\\mpv-2.dll" >> $env:GITHUB_ENV
+          "MPV_DLL_ALT=$env:GITHUB_WORKSPACE\\libmpv-2.dll" >> $env:GITHUB_ENV
+
+      - name: Télécharger ffmpeg/ffprobe Windows x64 (Cut + vignettes)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sources = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $ok = $false
+          foreach ($url in $sources) {
+            try {
+              Write-Host "ffmpeg: $url"
+              Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip -UseBasicParsing -TimeoutSec 600
+              if ((Get-Item ffmpeg.zip).Length -lt 5000000) { throw "archive ffmpeg trop petite" }
+              Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_src -Force
+              $exe = Get-ChildItem -Recurse -File ffmpeg_src -Filter "ffmpeg.exe" | Select-Object -First 1
+              $probe = Get-ChildItem -Recurse -File ffmpeg_src -Filter "ffprobe.exe" | Select-Object -First 1
+              if ($exe -and $probe) {
+                New-Item -ItemType Directory -Force vendor\\ffmpeg\\bin | Out-Null
+                Copy-Item $exe.FullName vendor\\ffmpeg\\bin\\ffmpeg.exe
+                Copy-Item $probe.FullName vendor\\ffmpeg\\bin\\ffprobe.exe
+                $ok = $true
+                break
+              }
+            } catch {
+              Write-Host "échec $url : $($_.Exception.Message)"
+            }
+          }
+          if (-not $ok) { throw "ffmpeg/ffprobe Windows introuvables" }
+          & vendor\\ffmpeg\\bin\\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          "FFMPEG_EXE=$env:GITHUB_WORKSPACE\\vendor\\ffmpeg\\bin\\ffmpeg.exe" >> $env:GITHUB_ENV
+          "FFPROBE_EXE=$env:GITHUB_WORKSPACE\\vendor\\ffmpeg\\bin\\ffprobe.exe" >> $env:GITHUB_ENV
+
+      - name: Installer les dépendances et PyInstaller
+        run: |
+          python -m pip install --upgrade pip --retries 5 --timeout 60
+          pip install -r requirements.txt --retries 5 --timeout 60
+          pip install pyinstaller --retries 5 --timeout 60
+
+      - name: Construire l'exécutable (PyInstaller --onedir + libmpv embarquée)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pyinstaller --clean --noconfirm --name MultiAudioPlayer --windowed --onedir `
+            --add-binary "$env:MPV_DLL;." `
+            --add-binary "$env:MPV_DLL_ALT;." `
+            --hidden-import mpv `
+            --log-level INFO `
+            main.py
+          if (-not (Test-Path dist\\MultiAudioPlayer\\MultiAudioPlayer.exe)) {
+            throw "MultiAudioPlayer.exe non généré"
+          }
+
+      - name: Assembler le dossier portable (exe + DLL mpv + ffmpeg + LISEZMOI)
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "dist\\MultiAudioPlayer"
+          # DLL mpv aussi à côté de l'exe (python-mpv cherche dans PATH / à côté)
+          Copy-Item $env:MPV_DLL "$app\\mpv-2.dll" -Force
+          Copy-Item $env:MPV_DLL_ALT "$app\\libmpv-2.dll" -Force
+          New-Item -ItemType Directory -Force "$app\\bin" | Out-Null
+          Copy-Item $env:FFMPEG_EXE "$app\\bin\\ffmpeg.exe" -Force
+          Copy-Item $env:FFPROBE_EXE "$app\\bin\\ffprobe.exe" -Force
+          if (Test-Path packaging\\LISEZMOI.txt) {
+            Copy-Item packaging\\LISEZMOI.txt "$app\\LISEZMOI.txt" -Force
+          }
+          $asset = "MultiAudioPlayer-${{ steps.version.outputs.version }}-win64.zip"
+          if (Test-Path $asset) { Remove-Item $asset -Force }
+          Compress-Archive -Path "$app\\*" -DestinationPath $asset -CompressionLevel Optimal
+          $size = (Get-Item $asset).Length
+          $sha = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          Write-Host "Asset: $asset ($([math]::Round($size / 1MB, 1)) Mo) sha256=$sha"
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Test de l'exécutable construit (démarrage, lecture vidéo, flou, Cut)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "dist\\MultiAudioPlayer"
+          New-Item -ItemType Directory -Force out | Out-Null
+
+          # vidéo de test générée par le ffmpeg embarqué (4 s, 25 i/s, H.264/AAC)
+          & "$app\\bin\\ffmpeg.exe" -hide_banner -loglevel error -y `
+            -f lavfi -i "testsrc=duration=4:size=640x360:rate=25" `
+            -f lavfi -i "sine=frequency=440:duration=4" `
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest out\\selftest_input.mp4
+          if (-not (Test-Path out\\selftest_input.mp4)) { throw "vidéo de test non générée" }
+
+          function Invoke-App([string]$arguments, [int]$timeoutMs) {
+            $p = Start-Process -FilePath "$app\\MultiAudioPlayer.exe" -ArgumentList $arguments -PassThru
+            if (-not $p.WaitForExit($timeoutMs)) {
+              try { $p.Kill() } catch {}
+              throw "TIMEOUT ($timeoutMs ms) : $arguments"
+            }
+            return $p.ExitCode
+          }
+
+          $smoke = Invoke-App "--smoke-test" 120000
+          Write-Host "smoke-test exit=$smoke"
+          if ($smoke -ne 0) { throw "échec du --smoke-test (code $smoke)" }
+
+          $self = Invoke-App "--selftest out\\selftest_input.mp4 --report out\\selftest_build.json" 420000
+          Write-Host "selftest exit=$self"
+          if (Test-Path out\\selftest_build.json) { Get-Content out\\selftest_build.json -Raw }
+          if ($self -ne 0) { throw "échec du --selftest (code $self)" }
+
+      - name: Archiver les rapports de test
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-windows-${{ steps.version.outputs.tag }}
+          path: |
+            out/selftest_build.json
+            out/selftest_input.mp4
+            ${{ steps.package.outputs.asset }}
+          retention-days: 30
+
+      - name: Publier la release GitHub (tag + notes + ZIP)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          REPO: bzhaiforge29-gif/multi-audio-player
+        run: |
+          set -euo pipefail
+          NOTES="docs/releases/${TAG}.md"
+          TITLE="MultiAudio Player ${TAG} — lecteur vidéo + crop (Windows x64)"
+          if gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} déjà présente : mise à jour des notes et de l'asset"
+            gh release edit "${TAG}" --repo "${REPO}" --title "${TITLE}" --notes-file "${NOTES}"
+            gh release upload "${TAG}" "${ASSET}" out/selftest_build.json --repo "${REPO}" --clobber
+          else
+            gh release create "${TAG}" \
+              "${ASSET}" out/selftest_build.json \
+              --repo "${REPO}" \
+              --target "${GITHUB_SHA}" \
+              --title "${TITLE}" \
+              --notes-file "${NOTES}" \
+              --latest
+          fi
+          gh release view "${TAG}" --repo "${REPO}" --json tagName,url,isLatest,assets \
+            --jq '{tag: .tagName, url: .url, latest: .isLatest, assets: [.assets[].name]}'
+
+  verify-release:
+    name: vérification de la release publiée (téléchargement + exécution)
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Télécharger l'asset depuis la release GitHub
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          ASSET: ${{ needs.build.outputs.asset }}
+          REPO: bzhaiforge29-gif/multi-audio-player
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dl | Out-Null
+          gh release download "$env:TAG" --repo "$env:REPO" --pattern "$env:ASSET" --dir dl --clobber
+          $zip = "dl\\$env:ASSET"
+          if (-not (Test-Path $zip)) { throw "asset $env:ASSET absent de la release $env:TAG" }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          $digest = gh api "repos/$env:REPO/releases/tags/$env:TAG" --jq ".assets[] | select(.name == \"$env:ASSET\") | .digest"
+          $size = (Get-Item $zip).Length
+          Write-Host "téléchargé: $zip ($([math]::Round($size / 1MB, 1)) Mo) sha256=$sha digest=$digest"
+          "DOWNLOAD_SHA=$sha" >> $env:GITHUB_ENV
+          "DOWNLOAD_SIZE=$size" >> $env:GITHUB_ENV
+          if ($digest -and ($digest -ne "sha256:$sha")) { throw "sha256 téléchargé ($sha) != digest GitHub ($digest)" }
+          Expand-Archive -Path $zip -DestinationPath app -Force
+          $exe = Get-ChildItem -Recurse -File app -Filter "MultiAudioPlayer.exe" | Select-Object -First 1
+          if (-not $exe) { throw "MultiAudioPlayer.exe absent de l'archive publiée" }
+          "APP_DIR=$($exe.DirectoryName)" >> $env:GITHUB_ENV
+
+      - name: Lancer l'exécutable téléchargé (démarrage + lecture + Cut)
+        shell: pwsh
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          ASSET: ${{ needs.build.outputs.asset }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = $env:APP_DIR
+          New-Item -ItemType Directory -Force out | Out-Null
+          Write-Host "Contenu de l'archive publiée :"
+          Get-ChildItem $app | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+          & "$app\\bin\\ffmpeg.exe" -hide_banner -loglevel error -y `
+            -f lavfi -i "testsrc=duration=4:size=640x360:rate=25" `
+            -f lavfi -i "sine=frequency=440:duration=4" `
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest out\\verif_input.mp4
+
+          function Invoke-App([string]$arguments, [int]$timeoutMs) {
+            $p = Start-Process -FilePath "$app\\MultiAudioPlayer.exe" -ArgumentList $arguments -PassThru
+            if (-not $p.WaitForExit($timeoutMs)) {
+              try { $p.Kill() } catch {}
+              throw "TIMEOUT ($timeoutMs ms) : $arguments"
+            }
+            return $p.ExitCode
+          }
+
+          $smoke = Invoke-App "--smoke-test" 120000
+          Write-Host "smoke-test exit=$smoke"
+          if ($smoke -ne 0) { throw "échec du --smoke-test de l'asset publié (code $smoke)" }
+
+          $self = Invoke-App "--selftest out\\verif_input.mp4 --report out\\selftest_release.json" 420000
+          Write-Host "selftest exit=$self"
+          if (Test-Path out\\selftest_release.json) { Get-Content out\\selftest_release.json -Raw }
+          if ($self -ne 0) { throw "échec du --selftest de l'asset publié (code $self)" }
+          if (-not (Test-Path out\\selftest_release.json)) { throw "rapport de selftest non écrit" }
+
+      - name: Résumé de vérification
+        shell: pwsh
+        run: |
+          $report = Get-Content out\\selftest_release.json -Raw | ConvertFrom-Json
+          $summary = [ordered]@{
+            tag = "${{ needs.build.outputs.tag }}"
+            asset = "${{ needs.build.outputs.asset }}"
+            release_url = "https://github.com/bzhaiforge29-gif/multi-audio-player/releases/tag/${{ needs.build.outputs.tag }}"
+            downloaded_sha256 = $env:DOWNLOAD_SHA
+            downloaded_bytes = [int64]$env:DOWNLOAD_SIZE
+            os = (Get-CimInstance Win32_OperatingSystem).Caption
+            os_version = (Get-CimInstance Win32_OperatingSystem).Version
+            smoke_test_exit = 0
+            selftest_exit = 0
+            checks_total = $report.checks_total
+            checks_failed = $report.checks_failed
+            frozen = $report.frozen
+            app_version = $report.app_version
+            checks = $report.checks
+          }
+          $json = $summary | ConvertTo-Json -Depth 6
+          $json | Out-File -FilePath out\\verification_release.json -Encoding utf8
+          Write-Host $json
+
+      - name: Archiver le rapport de vérification
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-release-${{ needs.build.outputs.tag }}
+          path: out/verification_release.json
+          retention-days: 30

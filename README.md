@@ -20,6 +20,8 @@ python -m pip install -r requirements.txt   # PySide6, python-mpv (+ libmpv syst
 python main.py                              # lance le lecteur
 python main.py video.mkv                    # ouvre directement un fichier
 python main.py --smoke-test                 # vérifie le démarrage (affiche SMOKE_OK, code 0)
+python main.py --version                    # affiche la version (player/version.py)
+python main.py --selftest video.mp4 --report rapport.json   # auto-test complet : lecture + flou + in/out + Cut
 ```
 
 Sous Linux sans écran : `xvfb-run -a python main.py --smoke-test` ou
@@ -47,9 +49,19 @@ limitations) : [VERIFICATION.md](VERIFICATION.md).
 
 ## Téléchargement (Windows)
 
-Rendez-vous dans l'onglet **Releases** de ce dépôt et téléchargez
-`MultiAudioPlayer.exe` (build automatique) ou `MultiAudioPlayer-windows.zip`
-(exe + `mpv-2.dll` à placer à côté).
+Version courante : **v0.1.0** — voir la
+[release v0.1.0](https://github.com/bzhaiforge29-gif/multi-audio-player/releases/tag/v0.1.0)
+(notes, limitations, SHA-256).
+
+Télécharger **`MultiAudioPlayer-0.1.0-win64.zip`**, le décompresser où tu veux
+(portable, sans installation) et lancer `MultiAudioPlayer.exe`. Le ZIP contient
+l'application (`PyInstaller --onedir`), `mpv-2.dll`/`libmpv-2.dll` et
+`bin/ffmpeg.exe` + `bin/ffprobe.exe` (Cut et vignettes) : rien d'autre à
+installer. Windows 11 x64 requis.
+
+La version est portée par un manifeste unique, `player/version.py`
+(`__version__`), affiché dans le titre de la fenêtre et vérifié par le workflow
+de release contre le tag `vX.Y.Z`.
 
 ## Fonctionnalités
 - **Glassmorphisme** : panneaux de verre translucides (alpha 0.15-0.25, bordure 1 px claire, coins arrondis, ombre douce) et flou léger temps réel derrière la barre de contrôle pendant la lecture — détail, repli et mesure CPU dans [GLASSMORPHISM.md](GLASSMORPHISM.md)
@@ -113,9 +125,16 @@ pyinstaller --clean --name MultiAudioPlayer --windowed --onefile --add-binary "C
 ```
 
 ## Build automatique (CI)
-Le workflow `.github/workflows/release.yml` construit le `.exe` sur un runner
-`windows-latest` et publie une **release** avec l'exécutable à chaque tag `v*`
-ou déclenchement manuel.
+Le workflow `.github/workflows/release-windows.yml` (déclenché par un tag `v*`
+ou manuellement) construit l'exécutable portable sur un runner `windows-latest`,
+le teste réellement (`--smoke-test` puis `--selftest` : lecture, flou, in/out,
+Cut, relecture), publie la release GitHub avec le ZIP et les notes
+`docs/releases/vX.Y.Z.md`, puis **retélécharge l'asset publié** pour le
+retester (`verification_release.json`). Le tag doit correspondre à
+`__version__` dans `player/version.py`.
+
+Le workflow historique `.github/workflows/release.yml` (push sur `main`) reste
+en place pour la lignée v1.x.
 
 ## Arborescence
 ```
