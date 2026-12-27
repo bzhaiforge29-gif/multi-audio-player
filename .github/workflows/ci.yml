@@ -89,4 +89,4 @@ jobs:
       - name: Tests unitaires
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_skeleton.py -q
+        run: python -m pytest tests/test_skeleton.py tests/test_glass.py -q

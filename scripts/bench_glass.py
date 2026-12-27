@@ -134,7 +134,8 @@ def main() -> int:
             "cpu_pct_of_one_core": round(vf.total_ms / 1000.0 / max(1e-9, elapsed) * 100.0, 2)
             if vf.hits else None,
         } for vf in frosts]
-        frost_cpu_pct = sum(vf.total_ms for vf in frosts) / 10.0 / max(1e-9, elapsed) * 100.0
+        # total_ms est en millisecondes -> /1000 pour des secondes.
+        frost_cpu_pct = sum(vf.total_ms for vf in frosts) / 1000.0 / max(1e-9, elapsed) * 100.0
         props1 = {p: mpv_prop(win.backend, p) for p in PROPS}
 
         def delta(name: str):

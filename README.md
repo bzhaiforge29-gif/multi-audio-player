@@ -33,6 +33,7 @@ Rendez-vous dans l'onglet **Releases** de ce dépôt et téléchargez
 (exe + `mpv-2.dll` à placer à côté).
 
 ## Fonctionnalités
+- **Glassmorphisme** : panneaux de verre translucides (alpha 0.15-0.25, bordure 1 px claire, coins arrondis, ombre douce) et flou léger temps réel derrière la barre de contrôle pendant la lecture — détail, repli et mesure CPU dans [GLASSMORPHISM.md](GLASSMORPHISM.md)
 - Détection automatique de toutes les pistes audio (`track-list`)
 - Case à cocher + slider de volume individuel + **Mute (M)** + **Solo (S)** par piste
 - Mix temps réel de toutes les pistes cochées (`amix`)
@@ -53,6 +54,18 @@ Rendez-vous dans l'onglet **Releases** de ce dépôt et téléchargez
 3. `pip install -r requirements.txt`
 
 Puis **Fichier > Ouvrir…** (Ctrl+O) ou glissez-déposez une vidéo (mkv, mp4, avi…).
+
+## Réglages du glassmorphisme
+
+| Variable | Valeurs | Effet |
+|---|---|---|
+| `MULTIAUDIO_GLASS` | `1` (défaut), `0` | `0` : thème opaque, aucun flou, aucun timer |
+| `MULTIAUDIO_BACKDROP` | `auto`/`acrylic` (défaut), `mica`, `off` | préférence de backdrop natif Windows 11 ; `off` = verre applicatif seulement |
+
+Le backend natif (DWM Acrylic/Mica) n'est demandé que sur une fenêtre Windows 11
+22H2+ sans surface vidéo native ; la fenêtre du lecteur (vidéo mpv `--wid`)
+utilise le verre applicatif. Coût mesuré du flou en lecture 1080p : ≈ 1.2 % d'un
+cœur, aucune frame perdue — voir [GLASSMORPHISM.md](GLASSMORPHISM.md).
 
 ## Principe du mixage
 À chaque changement (checkbox/slider/bouton), `player/mixer.py` reconstruit :
@@ -81,9 +94,13 @@ ou déclenchement manuel.
 multi-audio-player/
 ├── main.py                      # point d'entrée (+ --smoke-test, [fichier])
 ├── ARCHITECTURE.md              # stack, zones, flux de données, extension
+├── GLASSMORPHISM.md             # DA verre, backdrop natif/repli, mesure CPU
 ├── requirements.txt
 ├── README.md
 ├── .github/workflows/release.yml
+├── docs/                        # captures de référence (lecture / pause)
+├── scripts/
+│   └── bench_glass.py           # mesure CPU du verre pendant une lecture 1080p
 ├── player/
 │   ├── __init__.py
 │   ├── backend.py               # module de lecture : wrapper python-mpv (signaux Qt)
@@ -91,12 +108,15 @@ multi-audio-player/
 │   └── mixer.py                 # graphe lavfi-complex + amix dynamique (debouncé)
 ├── tests/
 │   ├── test_mixer_filter.py     # construction du graphe amix
+│   ├── test_glass.py            # glassmorphisme + matrice backdrop + flou
 │   └── test_skeleton.py         # contrat du squelette (zones + API de lecture)
 └── ui/
     ├── __init__.py
+    ├── backdrop.py              # backdrop DWM Win11 (Acrylic/Mica) + repli
+    ├── glass.py                 # panneaux de verre, aurore, flou temps réel
     ├── main_window.py           # fenêtre principale : assemblage, menus, raccourcis, drag & drop
     ├── video_widget.py          # zone d'affichage vidéo
     ├── controls.py              # barre de contrôle : play/pause/stop/seek/volume/plein écran
     ├── audio_panel.py           # lignes checkbox + slider + M + S
-    └── style.py                 # thème sombre
+    └── style.py                 # jetons de verre + feuille de style Qt
 ```
