@@ -1,0 +1,130 @@
+# Architecture — lecteur vidéo Win11 (branche `feat/video-player-crop`)
+
+## 1. Point de départ : branche sur le dépôt existant (pas de fork)
+
+Le dépôt de base est `bzhaiforge29-gif/multi-audio-player` (lecteur multi-piste
+Python/PySide6). Choix retenu : **une nouvelle branche `feat/video-player-crop`
+sur ce même dépôt**, pas de fork.
+
+Raisons :
+- le dépôt, son historique et son workflow de release Windows (`release.yml`,
+  runners `windows-latest`) restent au même endroit ;
+- pas de divergence de configuration GitHub (secrets, tags, releases) entre
+  fork et amont ;
+- `main` reste la version livrée (v1.1) ; tout le développement du lecteur
+  avec crop se fait sur la branche.
+
+## 2. Stack retenue : Python 3.11+ / PySide6 / python-mpv
+
+| Option | Verdict | Pourquoi |
+|---|---|---|
+| **PySide6 + python-mpv (libmpv)** | **retenue** | c'est la stack du dépôt de base : le moteur de lecture, la détection des pistes audio et le mixage `amix` sont réutilisés tels quels. mpv lit quasiment tous les conteneurs/codecs (mkv, avi, ts, hevc…), ce qu'une balise `<video>` HTML ne fait pas. Le workflow Windows existant produit déjà un `.exe` PyInstaller avec `mpv-2.dll`. |
+| Electron + React | écartée | réécriture complète : perte du mixage multi-piste existant, support codecs limité, nouveau pipeline de build Windows à créer. |
+| WPF / .NET | écartée | le dépôt existant n'est pas en .NET ; réécriture complète également. |
+
+Conséquence pour les chantiers suivants :
+- **glassmorphisme / flou** : côté Qt, l'équivalent de Mica/Acrylic est
+  `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` (via `ctypes`) sur une
+  fenêtre sans cadre avec `Qt.WA_TranslucentBackground`, repli sur un flou
+  interne peu coûteux ;
+- **barre de crop** : overlay Qt au-dessus/au-dessous de la zone vidéo, et
+  découpe via `ffmpeg` en sous-processus (mpv ne coupe pas de fichier).
+
+## 3. Arborescence du squelette
+
+```
+main.py                     point d'entrée : QApplication, fenêtre, --smoke-test, [fichier]
+ARCHITECTURE.md             ce document
+README.md                   lancement + choix de branche/stack
+requirements.txt            PySide6, python-mpv
+player/
+  backend.py                MODULE DE LECTURE : wrapper python-mpv (open file, play/pause,
+                            stop, seek, volume, signaux Qt position/durée/pause/fin)
+  tracks.py                 modèle AudioTrack (enabled / volume / mute / solo)
+  mixer.py                  graphe lavfi-complex + amix (hérité du lecteur multi-piste)
+ui/
+  main_window.py            FENÊTRE PRINCIPALE : assemblage, menus, raccourcis, drag & drop
+  video_widget.py           ZONE D'AFFICHAGE VIDÉO (surface noire + carte « dépose une vidéo »)
+  controls.py               BARRE DE CONTRÔLE : ouvrir, lecture/pause, stop, temps,
+                            progression (seek), volume, plein écran
+  audio_panel.py            panneau latéral des pistes audio (hérité du multi-piste)
+  style.py                  feuille de style Qt (« verre fumé » de base)
+tests/
+  test_mixer_filter.py      construction du graphe amix (sans Qt ni mpv)
+  test_skeleton.py          contrat du squelette (zones + API de lecture + événement mpv)
+.github/workflows/release.yml   build Windows x64 → release GitHub
+```
+
+### Les 4 zones demandées
+
+| Zone | Fichier | Points d'entrée |
+|---|---|---|
+| Fenêtre principale | `ui/main_window.py` | `MainWindow` |
+| Affichage vidéo | `ui/video_widget.py` | `VideoWidget` (`objectName == "videoArea"`) |
+| Barre de contrôle | `ui/controls.py` | `ControlsBar` (`objectName == "controlsBar"`) |
+| Module de lecture | `player/backend.py` | `MpvBackend.load / play / pause / toggle_pause / stop / seek / seek_relative / set_volume` |
+
+## 4. Flux de données
+
+```
+UI (clics, sliders, raccourcis) ──► MpvBackend (commandes mpv)
+                                       │
+libmpv (thread interne) ── observers ──┤ time-pos / duration / pause / track-list
+                        ── événements ─┤ FILE_LOADED / END_FILE
+                                       ▼
+                            signaux Qt (queued) : position_changed, duration_changed,
+                            pause_changed, file_loaded, eof_reached, audio_tracks_changed
+                                       ▼
+                        ControlsBar (temps, progression, bouton play) / VideoWidget / AudioPanel
+```
+
+- La vidéo est louée à la fenêtre native du `VideoWidget` :
+  `MpvBackend.attach_video(winId)` après `show()` (le `winId` n'existe qu'à ce
+  moment-là).
+- `player/mixer.py` réagit aux changements du `AudioPanel` (débounce 150 ms) et
+  reconstruit `lavfi-complex` sans interrompre la lecture ; `normalize=0` garde
+  les sliders fidèles.
+- `MpvBackend._event_id()` décode `event.event_id` de python-mpv 1.0.x
+  (ctypes `MpvEventID` → `.value`), sans quoi `_on_event` lève une
+  `ValueError` à chaque événement mpv.
+- Fermeture : `MainWindow.closeEvent()` → `MpvBackend.shutdown()` →
+  `mpv.terminate()`. Le thread d'événements mpv est arrêté avant la destruction
+  des widgets, d'où plus de `RuntimeError: Signal source has been deleted`.
+
+## 5. Lancement et vérifications
+
+```bash
+python -m pip install -r requirements.txt   # PySide6, python-mpv (+ libmpv système)
+python main.py                              # lance le lecteur
+python main.py video.mkv                    # ouvre directement un fichier
+python main.py --smoke-test                 # démarre, vérifie les 4 zones, quitte (code 0)
+```
+
+- `--smoke-test` est la vérification « démarre sans erreur » : elle affiche
+  `SMOKE_OK` et renvoie 0 si la fenêtre, la zone vidéo, la barre de contrôle et
+  le module de lecture sont en place (2 sinon). Utilisable sous Windows 11
+  comme sous Linux (`xvfb-run` ou `QT_QPA_PLATFORM=offscreen`).
+- Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
+
+## 6. Build et release Windows
+
+Le workflow `.github/workflows/release.yml` (runner `windows-latest`) :
+1. installe Python 3.11, `requirements.txt`, PyInstaller et la libmpv officielle
+   (LGPL, x64) → `mpv-2.dll` ;
+2. construit `MultiAudioPlayer.exe` (`--onefile --windowed --collect-all PySide6`) ;
+3. publie un `.zip` (exe + DLL) et crée la release GitHub.
+
+Aucune dépendance à installer côté utilisateur : le `.exe` embarque PySide6 et
+la DLL mpv.
+
+## 7. Limites connues du squelette (volontairement hors périmètre)
+
+- **Pas de glassmorphisme / flou** : seul le thème « verre fumé » hérité du
+  dépôt de base est présent (ni Mica/Acrylic, ni blur temps réel).
+- **Pas de barre de crop ni de cut** : à implémenter dans les chantiers dédiés.
+- Le fond du `QMainWindow` est un dégradé sombre issu du thème de base ; la
+  règle `QWidget { background: transparent }` doit rester **avant** la règle
+  `QMainWindow` (l'ordre des règles Qt départage les spécificités égales).
+- La carte « Dépose une vidéo ici » est un enfant du `VideoWidget` : sous X11
+  elle peut être recouverte par la surface mpv dès `attach_video()`.
+  Comportement hérité du dépôt de base, sans impact sur la lecture.

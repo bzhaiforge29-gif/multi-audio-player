@@ -139,6 +139,13 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
 
+    # ------------------------------------------------------------------ #
+    def closeEvent(self, event) -> None:  # noqa: N802 (Qt)
+        """Arrête libmpv avant la destruction des widgets : sinon mpv peut
+        émettre un signal vers un QObject déjà supprimé (RuntimeError)."""
+        self.backend.shutdown()
+        super().closeEvent(event)
+
     # --- drag & drop (avec halo cyan sur la zone vidéo) ---
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls() and self._first_video_url(event.mimeData().urls()):

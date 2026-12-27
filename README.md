@@ -1,8 +1,26 @@
-# MultiAudio Player
+# MultiAudio Player — base du lecteur vidéo Win11 (branche `feat/video-player-crop`)
 
 Lecteur vidéo **Python 3.11+ / PySide6 / python-mpv** avec **mixage audio
 multi-pistes en temps réel** via un graphe `lavfi-complex` + `amix` reconstruit
 à la volée (débouncé à 150 ms, lecture jamais interrompue).
+
+> **Branche de travail.** Le développement du lecteur avec barre de crop se fait
+> sur la branche **`feat/video-player-crop`** de ce dépôt (pas de fork) :
+> `main` reste la version livrée v1.1, l'historique, les tags et le workflow de
+> release Windows restent au même endroit. Stack et arborescence détaillées dans
+> [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Lancement
+
+```bash
+python -m pip install -r requirements.txt   # PySide6, python-mpv (+ libmpv système)
+python main.py                              # lance le lecteur
+python main.py video.mkv                    # ouvre directement un fichier
+python main.py --smoke-test                 # vérifie le démarrage (affiche SMOKE_OK, code 0)
+```
+
+Sous Linux sans écran : `xvfb-run -a python main.py --smoke-test` ou
+`QT_QPA_PLATFORM=offscreen`. Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
 
 ## Téléchargement (Windows)
 
@@ -30,10 +48,6 @@ Rendez-vous dans l'onglet **Releases** de ce dépôt et téléchargez
    - Windows : `choco install mpv` puis copier `mpv-2.dll` à côté de `python.exe` (ou dans le PATH)
 3. `pip install -r requirements.txt`
 
-### Lancement
-```bash
-python main.py
-```
 Puis **Fichier > Ouvrir…** (Ctrl+O) ou glissez-déposez une vidéo (mkv, mp4, avi…).
 
 ## Principe du mixage
@@ -61,20 +75,24 @@ ou déclenchement manuel.
 ## Arborescence
 ```
 multi-audio-player/
-├── main.py
+├── main.py                      # point d'entrée (+ --smoke-test, [fichier])
+├── ARCHITECTURE.md              # stack, zones, flux de données, extension
 ├── requirements.txt
 ├── README.md
 ├── .github/workflows/release.yml
 ├── player/
 │   ├── __init__.py
-│   ├── backend.py     # wrapper python-mpv (signaux Qt = thread-safe)
-│   ├── tracks.py      # modèle AudioTrack (enabled/volume/mute/solo)
-│   └── mixer.py       # graphe lavfi-complex + amix dynamique (debouncé)
+│   ├── backend.py               # module de lecture : wrapper python-mpv (signaux Qt)
+│   ├── tracks.py                # modèle AudioTrack (enabled/volume/mute/solo)
+│   └── mixer.py                 # graphe lavfi-complex + amix dynamique (debouncé)
+├── tests/
+│   ├── test_mixer_filter.py     # construction du graphe amix
+│   └── test_skeleton.py         # contrat du squelette (zones + API de lecture)
 └── ui/
     ├── __init__.py
-    ├── main_window.py # assemblage, menus, raccourcis, drag & drop
-    ├── video_widget.py
-    ├── controls.py    # play/pause/stop/seek/volume/plein écran
-    ├── audio_panel.py # lignes checkbox + slider + M + S
-    └── style.py       # thème sombre
+    ├── main_window.py           # fenêtre principale : assemblage, menus, raccourcis, drag & drop
+    ├── video_widget.py          # zone d'affichage vidéo
+    ├── controls.py              # barre de contrôle : play/pause/stop/seek/volume/plein écran
+    ├── audio_panel.py           # lignes checkbox + slider + M + S
+    └── style.py                 # thème sombre
 ```

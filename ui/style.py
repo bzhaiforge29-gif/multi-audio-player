@@ -6,12 +6,15 @@ Objectif : magnifique mais simple, tout reste lisible d'un coup d'oeil.
 STYLESHEET = """
 * { font-family: "Segoe UI", "Inter", "Helvetica Neue", sans-serif; }
 
+/* L'ordre compte : à spécificité égale, la règle la plus basse gagne. Le fond
+   du QMainWindow doit donc venir APRÈS `QWidget { background: transparent }`,
+   sinon la fenêtre n'a aucun fond peint (rendu noir/transparent). */
+QWidget { background: transparent; color: #eceaf4; font-size: 13px; }
 QMainWindow, QDialog {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
         stop:0 #0c0a14, stop:0.55 #100d1d, stop:1 #0a1220);
     color: #eceaf4;
 }
-QWidget { background: transparent; color: #eceaf4; font-size: 13px; }
 QLabel { color: #eceaf4; }
 
 /* ---------- Menu ---------- */
@@ -178,7 +181,9 @@ QDockWidget::title {
 
 /* ---------- Divers ---------- */
 QScrollArea { border: none; background: transparent; }
-QLabel#timeLabel { color: #b9b4cf; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* font-variant-numeric n'est pas supporté par les feuilles de style Qt
+   (warning « Unknown property » au démarrage) : on garde la taille/couleur. */
+QLabel#timeLabel { color: #b9b4cf; font-size: 12px; }
 QStatusBar {
     background: rgba(12,10,20,0.9);
     border-top: 1px solid rgba(255,255,255,0.06);

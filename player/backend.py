@@ -42,6 +42,7 @@ class MpvBackend(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._last_tracks_sig: list | None = None
+        self._closed = False
         self._mpv = MPV(
             ytdl=False,
             input_default_bindings=False,   # on gère les raccourcis nous-mêmes
@@ -71,10 +72,30 @@ class MpvBackend(QObject):
         self._mpv.wid = str(wid)
 
     # ------------------------------------------------------------------ #
+    #  Arrêt propre                                                       #
+    # ------------------------------------------------------------------ #
+    def shutdown(self) -> None:
+        """Arrête libmpv avant la destruction des objets Qt.
+
+        Sans cela, le thread d'événements de mpv peut émettre un signal après
+        la suppression des QObject → RuntimeError « Signal source has been
+        deleted » à la fermeture de la fenêtre.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._mpv.terminate()
+        except Exception:
+            traceback.print_exc()
+
+    # ------------------------------------------------------------------ #
     #  Callbacks mpv (thread libmpv -> signaux Qt)                        #
     # ------------------------------------------------------------------ #
     # python-mpv appelle les observers avec (name, value) : 2 arguments.
     def _on_time_pos(self, name, value) -> None:
+        if self._closed:
+            return
         try:
             if value is not None:
                 self.position_changed.emit(float(value))
@@ -82,6 +103,8 @@ class MpvBackend(QObject):
             traceback.print_exc()
 
     def _on_duration(self, name, value) -> None:
+        if self._closed:
+            return
         try:
             if value is not None:
                 self.duration_changed.emit(float(value))
@@ -89,6 +112,8 @@ class MpvBackend(QObject):
             traceback.print_exc()
 
     def _on_pause(self, name, value) -> None:
+        if self._closed:
+            return
         try:
             self.pause_changed.emit(bool(value))
         except Exception:
@@ -96,17 +121,39 @@ class MpvBackend(QObject):
 
     def _on_track_list(self, name, value) -> None:
         """mpv a notifié un changement de la liste des pistes."""
+        if self._closed:
+            return
         try:
             if isinstance(value, list):
                 self._emit_audio_tracks(value)
         except Exception:
             traceback.print_exc()
 
+    @staticmethod
+    def _event_id(event) -> int:
+        """Id numérique d'un MpvEvent (thread libmpv).
+
+        python-mpv 1.0.x expose `event.event_id` comme un ctypes `MpvEventID`
+        (c_int) : l'entier se lit via `.value`. Un `int()` direct échoue
+        (`ValueError: invalid literal for int()` sur un buffer de 4 octets),
+        ce qui faisait échouer `_on_event` à chaque événement mpv.
+        """
+        raw = getattr(event, "event_id", -1)
+        value = getattr(raw, "value", raw)
+        if isinstance(value, (bytes, bytearray)):
+            return int.from_bytes(bytes(value[:4]).ljust(4, b"\0"), "little")
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return -1
+
     def _on_event(self, event) -> None:
         """Le callback reçoit un objet MpvEvent : l'id se lit via event.event_id
         (ce n'est PAS un dict, il n'y a pas de clé "name")."""
+        if self._closed:
+            return
         try:
-            eid = int(getattr(event, "event_id", -1))
+            eid = self._event_id(event)
             if eid == _FILE_LOADED:
                 path = self._mpv.path or ""
                 self.file_loaded.emit(path)
@@ -126,6 +173,8 @@ class MpvBackend(QObject):
         QTimer.singleShot(1200, lambda: self._emit_audio_tracks())
 
     def _emit_audio_tracks(self, raw=None) -> None:
+        if self._closed:
+            return
         try:
             if raw is None:
                 raw = self._mpv.track_list or []
