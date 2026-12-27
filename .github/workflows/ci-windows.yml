@@ -59,10 +59,8 @@ jobs:
           python -m pip install --upgrade pip --retries 5 --timeout 60
           pip install -r requirements.txt pytest --retries 5 --timeout 60
 
-      - name: Tests unitaires du squelette
-        run: python -m pytest tests/test_skeleton.py -q
-
       - name: Démarrage de l'application (smoke test)
-        run: |
-          python main.py --smoke-test
-          if ($LASTEXITCODE -ne 0) { throw "smoke test en échec (code $LASTEXITCODE)" }
+        run: python main.py --smoke-test
+
+      - name: Tests unitaires du squelette
+        run: python -m pytest tests/test_skeleton.py -vv -x
