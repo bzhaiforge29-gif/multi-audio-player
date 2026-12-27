@@ -105,6 +105,12 @@ python main.py --smoke-test                 # démarre, vérifie les 4 zones, qu
   le module de lecture sont en place (2 sinon). Utilisable sous Windows 11
   comme sous Linux (`xvfb-run` ou `QT_QPA_PLATFORM=offscreen`).
 - Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
+- CI Windows : `.github/workflows/ci-windows.yml` rejoue `python main.py
+  --smoke-test` + les tests sur `windows-latest` (x64) à chaque push sur
+  `feat/**`. `tests/test_skeleton.py` garde une seule fenêtre (un seul cœur
+  libmpv) par module : créer/détruire plusieurs cœurs libmpv dans le même
+  processus déclenche sur Windows une exception fatale transitoire dans le
+  thread d'événements de python-mpv. L'application, elle, n'a qu'un cœur.
 
 ## 6. Build et release Windows
 
@@ -128,3 +134,7 @@ la DLL mpv.
 - La carte « Dépose une vidéo ici » est un enfant du `VideoWidget` : sous X11
   elle peut être recouverte par la surface mpv dès `attach_video()`.
   Comportement hérité du dépôt de base, sans impact sur la lecture.
+- Avec le graphe `lavfi-complex` (mixage) actif, un `seek()` effectué **en
+  pause** se pose ~0,15 s avant la position demandée (mesuré en headless,
+  libmpv 0.41) ; sans le graphe, la position est exacte. À vérifier côté Win11
+  lors de la validation de la release.

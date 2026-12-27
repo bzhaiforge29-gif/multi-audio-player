@@ -28,8 +28,15 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.fixture()
+@pytest.fixture(scope="module")
 def window(app):
+    """Une seule fenêtre (donc un seul cœur libmpv) pour tout le module.
+
+    Sur Windows x64, créer/détruire plusieurs cœurs libmpv successivement dans
+    le même processus fait remonter une exception fatale transitoire dans le
+    thread d'événements de python-mpv ; l'application réelle n'a qu'un cœur,
+    on garde donc le même core pour les tests de contrat.
+    """
     from ui.main_window import MainWindow
     try:
         win = MainWindow()
