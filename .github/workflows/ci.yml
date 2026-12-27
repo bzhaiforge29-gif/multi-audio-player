@@ -63,11 +63,11 @@ jobs:
       - name: Démarrage de l'application (python main.py --smoke-test)
         run: python main.py --smoke-test
 
-  # Tests unitaires du contrat du squelette (Qt offscreen + libmpv).
+  # Tests unitaires (squelette + barre de crop + découpe ffmpeg), Qt offscreen.
   tests-linux:
     name: tests unitaires (Linux, Qt offscreen)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v6
@@ -76,10 +76,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Installer libmpv
+      - name: Installer libmpv et ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmpv2
+          sudo apt-get install -y libmpv2 ffmpeg
 
       - name: Installer les dépendances
         run: |
@@ -89,4 +89,38 @@ jobs:
       - name: Tests unitaires
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_skeleton.py -q
+        run: python -m pytest tests -q
+
+  # Lecture réelle mpv : la lecture s'arrête (ou boucle) à « out », le Cut
+  # produit un clip relisible. Un seul cœur libmpv par processus -> ce fichier
+  # tourne dans sa propre invocation, sous Xvfb (plateforme Qt xcb).
+  tests-e2e-linux:
+    name: lecture bornée à la sélection (Linux, xvfb, mpv réel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Installer libmpv, ffmpeg et X11 (xvfb + xcb pour Qt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv2 ffmpeg xvfb \
+            libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xfixes0
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip --retries 5 --timeout 60
+          pip install -r requirements.txt pytest --retries 5 --timeout 60
+
+      - name: E2E lecture bornée + Cut réel
+        env:
+          CROP_E2E: "1"
+        run: xvfb-run -a python -m pytest tests/test_crop_playback_e2e.py -q
+

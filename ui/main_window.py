@@ -35,6 +35,7 @@ from ui.video_widget import VideoWidget
 
 VIDEO_FILTER = "Vidéos (*" + " *".join(VIDEO_EXTS) + ");;Tous les fichiers (*)"
 _LIMIT_DEBOUNCE_S = 0.25    # anti-rafale : un seul seek par quart de seconde
+_IN_SEEK_GUARD_S = 0.05     # garde-fou court pour le rattrapage vers « in »
 
 
 class MainWindow(QMainWindow):
@@ -56,6 +57,7 @@ class MainWindow(QMainWindow):
         self._position = 0.0
         self._paused = True
         self._last_limit_ts = 0.0
+        self._last_in_seek_ts = 0.0
         self._current_cut_id: int | None = None
         self.last_cut: CutResult | None = None
 
@@ -211,15 +213,26 @@ class MainWindow(QMainWindow):
     def _on_file_loaded(self, path: str) -> None:
         name = os.path.basename(path) if path else "MultiAudio Player"
         self.setWindowTitle(f"{name} — MultiAudio Player")
+        # la borne « end » est une option de lecture : on la réapplique au fichier chargé
+        self._apply_playback_range()
 
     # ------------------------------------------------------------------ #
     #  Lecture                                                           #
     # ------------------------------------------------------------------ #
     def _on_position(self, pos: float) -> None:
+        raw = float(pos)
+        corrected = self._enforce_selection(raw)
+        if corrected is not None:
+            pos = corrected
+        elif self.selection.is_ready() and self.backend.is_paused():
+            # mpv peut émettre une position tardive après la pause (au-delà de
+            # « out ») : en pause, l'affichage reste borné à la sélection.
+            sel = self.selection
+            limit = max(sel.in_s, sel.out_s - frame_duration(sel.fps))
+            pos = min(max(raw, sel.in_s), limit)
         self._position = float(pos)
         self.controls.set_position(pos)
         self.crop.set_position(pos)
-        self._enforce_selection(pos)
 
     def _on_duration(self, duration: float) -> None:
         self.controls.set_duration(duration)
@@ -232,6 +245,7 @@ class MainWindow(QMainWindow):
         self.controls.set_paused(paused)
         if not self._paused:
             self._last_limit_ts = 0.0   # nouvelle lecture : réarme le garde-fou
+            self._last_in_seek_ts = 0.0
 
     def _on_eof(self) -> None:
         sel = self.selection
@@ -243,43 +257,55 @@ class MainWindow(QMainWindow):
         self._paused = True
         self.controls.set_paused(True)
 
-    def _enforce_selection(self, pos: float) -> None:
-        """Applique la lecture limitée à [in, out] (arrêt ou boucle)."""
+    def _enforce_selection(self, pos: float) -> float | None:
+        """Applique la lecture limitée à [in, out] (arrêt ou boucle).
+
+        Renvoie la position à afficher quand une correction a eu lieu, ``None``
+        si la position est déjà dans la plage.
+        """
         sel = self.selection
         if not sel.is_ready() or self.backend.is_paused():
-            return
+            return None
         action = sel.playback_action(pos, loop=self.crop.loop_enabled)
         if action is PlaybackAction.CONTINUE:
-            return
+            return None
         now = time.monotonic()
-        if now - self._last_limit_ts < _LIMIT_DEBOUNCE_S:
-            return
-        self._last_limit_ts = now
-        if action in (PlaybackAction.SEEK_IN, PlaybackAction.LOOP):
+        if action is PlaybackAction.SEEK_IN:
+            # Rattrapage immédiat : un seek vers « in » ne peut pas boucler,
+            # inutile de le retarder (garde-fou 50 ms contre les rafales mpv).
+            if now - self._last_in_seek_ts < _IN_SEEK_GUARD_S:
+                return None
+            self._last_in_seek_ts = now
             self.backend.seek(sel.in_s)
-        elif action is PlaybackAction.STOP:
-            last_frame = max(sel.in_s,
-                             snap_to_frame(sel.out_s - frame_duration(sel.fps), sel.fps))
-            last_frame = min(last_frame, max(sel.in_s, sel.out_s - 1e-3))
-            self.backend.pause()
-            self.backend.seek(last_frame)
-            self._position = last_frame
-            self.controls.set_position(last_frame)
-            self.crop.set_position(last_frame)
+            return sel.in_s
+        if now - self._last_limit_ts < _LIMIT_DEBOUNCE_S:
+            return None
+        self._last_limit_ts = now
+        if action is PlaybackAction.LOOP:
+            self.backend.seek(sel.in_s)
+            return sel.in_s
+        # STOP : pause sur la dernière image de la sélection
+        last_frame = max(sel.in_s,
+                         snap_to_frame(sel.out_s - frame_duration(sel.fps), sel.fps))
+        last_frame = min(last_frame, max(sel.in_s, sel.out_s - 1e-3))
+        self.backend.pause()
+        self.backend.seek(last_frame)
+        return last_frame
 
     def toggle_play(self) -> None:
         """Espace / bouton play : repart de ``in`` si la tête est hors sélection."""
         if self.backend.is_paused():
             sel = self.selection
             if sel.is_ready():
-                last_playable = sel.out_s - frame_duration(sel.fps) * 0.5
-                if self._position < sel.in_s - 1e-3 or self._position >= sel.out_s - 1e-3 \
-                        or self._position > last_playable:
+                # dernière image jouable : au-delà (ou collé dessus), on repart de in
+                last_playable = sel.out_s - frame_duration(sel.fps)
+                if self._position < sel.in_s - 1e-3 or self._position > last_playable - 1e-3:
                     self.backend.seek(sel.in_s)
                     self._position = sel.in_s
                     self.controls.set_position(sel.in_s)
                     self.crop.set_position(sel.in_s)
             self._last_limit_ts = 0.0
+            self._last_in_seek_ts = 0.0
         self.backend.toggle_pause()
 
     def stop_playback(self) -> None:
@@ -320,14 +346,27 @@ class MainWindow(QMainWindow):
             f"({format_span(out_s - in_s)})")
         if self.crop.track.is_dragging():
             return
+        self._apply_playback_range()
         sel = self.selection
         if sel.is_ready() and self.backend.is_paused():
             if self._position < sel.in_s - 1e-3 or self._position > sel.out_s + 1e-3:
                 self.seek_to(sel.clamp_position(self._position))
 
+    def _apply_playback_range(self) -> None:
+        """Impose la sélection à mpv lui-même (``end`` + ``ab-loop``).
+
+        C'est ce qui garantit l'arrêt à l'image près : le garde-fou
+        ``_enforce_selection`` ne voit la position que par à-coups.
+        """
+        sel = self.selection
+        if not sel.is_ready() or not self._current_path:
+            return
+        self.backend.set_playback_range(sel.in_s, sel.out_s, self.crop.loop_enabled)
+
     def _on_loop_toggled(self, enabled: bool) -> None:
         self.statusBar().showMessage(
             "Boucle sur la sélection activée" if enabled else "Boucle désactivée")
+        self._apply_playback_range()
 
     # ------------------------------------------------------------------ #
     #  Cut                                                               #

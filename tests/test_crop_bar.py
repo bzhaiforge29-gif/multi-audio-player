@@ -97,6 +97,7 @@ def window(_shared_window, qapp):
     win._current_cut_id = None
     win._position = 0.0
     win._last_limit_ts = 0.0
+    win._last_in_seek_ts = 0.0
     win.last_cut = None
     qapp.processEvents()
     yield win

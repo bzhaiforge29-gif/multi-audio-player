@@ -232,6 +232,32 @@ class MpvBackend(QObject):
     def stop(self) -> None:
         self._mpv.command("stop")
 
+    # ------------------------------------------------------------------ #
+    #  Bornes de lecture imposées par mpv (sélection de crop)             #
+    # ------------------------------------------------------------------ #
+    def set_playback_range(self, in_s: float | None, out_s: float | None,
+                           loop: bool = False) -> None:
+        """Impose à mpv la plage ``[in, out]`` de la sélection.
+
+        * ``end`` : mpv s'arrête de lui-même sur la dernière image avant
+          ``out`` (précision à l'image ; sans cela l'arrêt dépend de la
+          fréquence des observations ``time-pos``, ~0,15 s de dépassement) ;
+        * ``ab-loop-a`` / ``ab-loop-b`` : boucle native de ``in`` à ``out``.
+
+        Sans conséquence si aucun fichier n'est chargé.
+        """
+        try:
+            if out_s is not None:
+                self._mpv.end = max(0.0, float(out_s))
+            if loop and in_s is not None and out_s is not None:
+                self._mpv.command("set", "ab-loop-a", f"{max(0.0, float(in_s)):.6f}")
+                self._mpv.command("set", "ab-loop-b", f"{max(0.0, float(out_s)):.6f}")
+            else:
+                self._mpv.command("set", "ab-loop-a", "no")
+                self._mpv.command("set", "ab-loop-b", "no")
+        except Exception:
+            pass   # mpv sans fichier chargé : propriété refusée, sans conséquence
+
     def seek(self, seconds: float) -> None:
         try:
             self._mpv.time_pos = max(0.0, float(seconds))

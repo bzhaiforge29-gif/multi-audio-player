@@ -106,8 +106,10 @@ python main.py --smoke-test                 # démarre, vérifie les 4 zones, qu
   comme sous Linux (`xvfb-run` ou `QT_QPA_PLATFORM=offscreen`).
 - Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
 - CI : `.github/workflows/ci.yml` — job `smoke-windows` (`windows-latest` x64 :
-  libmpv officielle + `python main.py --smoke-test`) et job `tests-linux`
-  (`ubuntu-latest`, `QT_QPA_PLATFORM=offscreen`, `pytest tests/test_skeleton.py`),
+  libmpv officielle + `python main.py --smoke-test`), job `tests-linux`
+  (`ubuntu-latest`, `QT_QPA_PLATFORM=offscreen`, `pytest tests -q`, ffmpeg
+  installé pour les tests de découpe) et job `tests-e2e-linux` (`ubuntu-latest`,
+  `CROP_E2E=1`, `xvfb-run -a pytest tests/test_crop_playback_e2e.py -q`),
   déclenchés sur chaque push `feat/**`. Les tests ne tournent pas dans le même
   job que le smoke test : dans un processus pytest sur le runner Windows, la
   création d'un cœur libmpv fait remonter au faulthandler une exception
@@ -138,18 +140,27 @@ la DLL mpv.
 | `player/cut_jobs.py` | `CutManager` : pool de threads (1 découpe à la fois), signaux Qt, identifiants de travail. Une nouvelle demande **annule** les travaux en vol ; un travail déjà annulé sort immédiatement ; toute exception devient `job_failed` — jamais de traceback dans Qt. |
 | `player/thumbs.py` | Extraction des vignettes du ruban par ffmpeg dans un thread de fond (annulable, génération datée pour ignorer un résultat périmé). |
 
-### Lecture limitée à la sélection
+### Lecture limitée à la sélection (deux étages)
 
-`MainWindow._enforce_selection(pos)` est appelé à chaque `position_changed` de mpv
-et confronte la position à `CropSelection.playback_action()` :
+1. **Bornes imposées à mpv** — `MpvBackend.set_playback_range(in, out, loop)`,
+   appliquées par `MainWindow._apply_playback_range()` (changement de sélection,
+   de boucle, chargement de fichier) :
+   - `end = out` : mpv s'arrête **de lui-même sur la dernière image** avant
+     `out` (précision à l'image ; sans cette borne, l'arrêt dépend de la
+     fréquence des observations `time-pos` — ~0,15 s de dépassement mesuré) ;
+   - `ab-loop-a = in`, `ab-loop-b = out` : boucle native in→out, sans
+     dépassement ; remis à `no` quand la boucle est désactivée.
+2. **Garde-fou applicatif** — `MainWindow._enforce_selection(pos)` à chaque
+   `position_changed` (voir `CropSelection.playback_action()`) :
+   - `pos < in` → seek sur `in`, **immédiat** (garde-fou 50 ms
+     `_IN_SEEK_GUARD_S` contre les rafales d'observations) ;
+   - `pos >= out` → pause puis seek sur la dernière image (`out - 1 image`), ou
+     retour à `in` en boucle ; anti-rafale 0,25 s (`_LIMIT_DEBOUNCE_S`).
+   - En pause, toute position tardive de mpv est bornée à `[in, out - 1 image]`
+     avant affichage.
 
-- `pos < in` → seek sur `in` ;
-- `pos >= out` → **pause** puis seek sur la dernière image (`out - 1 image`), ou
-  retour à `in` si la boucle est activée ;
-- anti-rafale : un seul seek correctif par 0,25 s (`_LIMIT_DEBOUNCE_S`).
-
-`toggle_play()` repart de `in` si la tête est hors sélection ou collée sur `out` ;
-`seek_to()` borne toute demande à `[in, out - 1 image]`.
+`toggle_play()` repart de `in` si la tête est hors sélection ou sur la dernière
+image ; `seek_to()` borne toute demande à `[in, out - 1 image]`.
 
 ### Raccourcis
 
@@ -200,3 +211,6 @@ geler l'UI ni laisser de fichier temporaire.
 - `tests/conftest.py` ne force `QT_QPA_PLATFORM=offscreen` que si `DISPLAY` est
   absent : sous `xvfb-run` il faut la plateforme `xcb`, sinon `winId()` n'est
   pas une vraie fenêtre X et libmpv tue le processus (`X Error: BadWindow`).
+- À l'arrêt sur `end`, mpv coupe la lecture entre deux observations `time-pos` :
+  le temps affiché peut rester 1 à 2 images avant `out - 1 image` (le fichier
+  exporté, lui, est calé à l'image).

@@ -17,6 +17,7 @@ import time
 import pytest
 
 from player import cutter
+from player.crop import frame_duration
 
 pytest.importorskip("PySide6")
 pytest.importorskip("mpv")
@@ -47,9 +48,11 @@ def is_paused(win) -> bool:
 class PositionLog:
     def __init__(self) -> None:
         self.positions: list[float] = []
+        self.stamps: list[float] = []
 
     def on_position(self, pos: float) -> None:
         self.positions.append(float(pos))
+        self.stamps.append(time.monotonic())
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +90,9 @@ def session(playing_window, qapp):
     win.backend.seek(0.0)
     pump(qapp, lambda: False, timeout=0.2)
     log.positions.clear()
+    log.stamps.clear()
+    win._last_limit_ts = 0.0
+    win._last_in_seek_ts = 0.0
     qapp.processEvents()
     yield win, log
     win.crop.set_loop(False)
@@ -113,12 +119,17 @@ def test_playback_stops_at_out(qapp, session):
     _select(win, 1.0, 2.0)
     _start_and_wait_stop(qapp, win)
 
-    # dernière image de la sélection (out - 1 image, 25 i/s => 1.96 s)
-    assert win._position == pytest.approx(1.96, abs=0.08)
+    # dernière image de la sélection (out - 1 image, 25 i/s => 1.96 s) ; mpv peut
+    # s'arrêter une image avant la dernière position qu'il a rapportée.
+    out_frame = 2.0 - frame_duration(25.0)
+    margin = 3 * frame_duration(25.0)
+    assert out_frame - margin <= win._position <= out_frame + 1e-3
     after_in = [p for p in log.positions if p >= 0.99]
     assert after_in, "mpv doit avoir joué dans la sélection"
-    assert max(after_in) <= 2.0 + 0.15, f"la lecture a dépassé out : {max(after_in):.3f}"
-    assert max(after_in) >= 1.9, "la lecture n'a pas atteint la fin de la sélection"
+    assert max(after_in) <= 2.0 + frame_duration(25.0) + 1e-3, \
+        f"la lecture a dépassé out : {max(after_in):.3f}"
+    assert max(after_in) >= out_frame - margin, \
+        "la lecture n'a pas atteint la fin de la sélection"
     assert win.selection.in_s == pytest.approx(1.0)
     assert win.selection.out_s == pytest.approx(2.0)
 
@@ -128,19 +139,24 @@ def test_playback_never_plays_before_in(qapp, session):
     _select(win, 1.5, 2.5)
     win.backend.seek(0.2)          # position hors sélection
     pump(qapp, lambda: False, timeout=0.3)
+    log.positions.clear()          # seules comptent les positions émises en lecture
+    log.stamps.clear()
     _start_and_wait_stop(qapp, win)
 
-    # au-delà de in, la lecture reste dans [in, out]
-    started = False
-    inside: list[float] = []
-    for pos in log.positions:
-        if pos >= 1.4:
-            started = True
-        if started:
-            inside.append(pos)
-    assert inside, "la lecture n'a pas atteint la sélection"
-    assert min(inside) >= 1.40, f"lecture sous in : {min(inside):.3f}"
-    assert max(inside) <= 2.65, f"lecture au-dessus de out : {max(inside):.3f}"
+    positions = list(log.positions)
+    assert positions, "mpv doit avoir émis des positions"
+    after_in = [p for p in positions if p >= 1.5 - 0.02]
+    assert after_in, "la lecture n'a pas atteint la sélection"
+    # rattrapage immédiat vers « in » : mpv peut encore émettre les 1-2 positions
+    # déjà en vol quand le seek part (moins de 0,1 s de lecture réelle), pas plus.
+    before_in = [p for p in positions if p < 1.5 - 0.02]
+    assert len(before_in) <= 3, f"lecture avant in trop longue : {before_in}"
+    # ensuite la lecture reste dans [in, out]
+    first_inside = positions.index(after_in[0])
+    tail = positions[first_inside:]
+    assert min(tail) >= 1.40, f"lecture sous in : {min(tail):.3f}"
+    assert max(tail) <= 2.65, f"lecture au-dessus de out : {max(tail):.3f}"
+    assert max(tail) >= 2.2, "la lecture n'a pas atteint la fin de la sélection"
 
 
 def test_loop_replays_selection(qapp, session):
@@ -156,7 +172,8 @@ def test_loop_replays_selection(qapp, session):
     assert len(positions) >= 2
     tail = positions[-60:]
     assert min(tail) <= 1.35, f"pas de retour à in visible : {min(tail):.3f}"
-    assert max(positions[-40:]) <= 1.6 + 0.15, f"la boucle dépasse out : {max(positions[-40:]):.3f}"
+    assert max(positions[-40:]) <= 1.6 + frame_duration(25.0) + 1e-3, \
+        f"la boucle dépasse out : {max(positions[-40:]):.3f}"
     assert max(positions) >= 1.4, "la boucle n'a jamais atteint out"
 
     win.crop.set_loop(False)
