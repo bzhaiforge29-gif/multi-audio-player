@@ -32,10 +32,10 @@ def app():
 def window(app):
     """Une seule fenêtre (donc un seul cœur libmpv) pour tout le module.
 
-    Sur Windows x64, créer/détruire plusieurs cœurs libmpv successivement dans
-    le même processus fait remonter une exception fatale transitoire dans le
-    thread d'événements de python-mpv ; l'application réelle n'a qu'un cœur,
-    on garde donc le même core pour les tests de contrat.
+    Réduit les créations de cœur libmpv dans le même processus : sur le runner
+    Windows, une création fait parfois remonter au faulthandler une exception
+    transitoire (code 0xe24c4a02) dans un thread sans frame Python, sans que
+    les tests échouent. L'application réelle n'a qu'un seul cœur.
     """
     from ui.main_window import MainWindow
     try:

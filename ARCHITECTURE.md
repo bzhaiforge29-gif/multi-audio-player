@@ -106,11 +106,13 @@ python main.py --smoke-test                 # démarre, vérifie les 4 zones, qu
   comme sous Linux (`xvfb-run` ou `QT_QPA_PLATFORM=offscreen`).
 - Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
 - CI Windows : `.github/workflows/ci-windows.yml` rejoue `python main.py
-  --smoke-test` + les tests sur `windows-latest` (x64) à chaque push sur
-  `feat/**`. `tests/test_skeleton.py` garde une seule fenêtre (un seul cœur
-  libmpv) par module : créer/détruire plusieurs cœurs libmpv dans le même
-  processus déclenche sur Windows une exception fatale transitoire dans le
-  thread d'événements de python-mpv. L'application, elle, n'a qu'un cœur.
+  --smoke-test` puis les tests (`QT_QPA_PLATFORM=windows`) sur `windows-latest`
+  (x64) à chaque push sur `feat/**`. Sur ce runner, la création d'un cœur
+  libmpv dans le processus pytest fait parfois remonter au faulthandler une
+  exception transitoire (`code 0xe24c4a02`, thread sans frame Python) : le
+  job reste vert et le smoke test (processus séparé) n'en produit pas. Le
+  fixture `window` de `tests/test_skeleton.py` est donc au scope module (un
+  seul cœur libmpv par session de tests).
 
 ## 6. Build et release Windows
 
