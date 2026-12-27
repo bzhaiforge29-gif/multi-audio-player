@@ -63,7 +63,7 @@ jobs:
       - name: Démarrage de l'application (python main.py --smoke-test)
         run: python main.py --smoke-test
 
-  # Tests unitaires (squelette + barre de crop + découpe ffmpeg), Qt offscreen.
+  # Tests unitaires (squelette + glassmorphisme + barre de crop + découpe ffmpeg), Qt offscreen.
   tests-linux:
     name: tests unitaires (Linux, Qt offscreen)
     runs-on: ubuntu-latest
@@ -123,4 +123,3 @@ jobs:
         env:
           CROP_E2E: "1"
         run: xvfb-run -a python -m pytest tests/test_crop_playback_e2e.py -q
-

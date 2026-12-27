@@ -1,8 +1,12 @@
-"""Panneau des pistes audio : une carte par piste.
+"""Panneau des pistes audio : une carte de verre par piste.
 
 Chaque carte = case à cocher (nom/langue/codec) + rangée volume :
 icône, slider, pourcentage, boutons M (mute) et S (solo).
 En-tête avec compteur et raccourcis « Tout » / « Aucun ».
+
+Les cartes et le panneau sont des :class:`ui.glass.GlassSurface` : fond
+translucide, bordure 1 px claire, coins arrondis, ombre douce. La carte active
+passe en bordure cyan, la carte muette en bordure pointillée.
 """
 from __future__ import annotations
 
@@ -11,14 +15,17 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from player.tracks import AudioTrack
+from ui.glass import (GLASS_CARD, GLASS_CARD_ACTIVE, GLASS_CARD_MUTED,
+                      GLASS_PANEL, GlassSurface)
 
 
-class AudioTrackCard(QWidget):
+class AudioTrackCard(GlassSurface):
     """Une carte = une piste audio."""
+
     changed = Signal()
 
     def __init__(self, track: AudioTrack, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, palette=GLASS_CARD)
         self.setObjectName("trackCard")
         self.track = track
 
@@ -63,7 +70,7 @@ class AudioTrackCard(QWidget):
         row2.addWidget(self.solo_btn)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        self.fit_layout(layout, base=(12, 10, 12, 10))
         layout.setSpacing(8)
         layout.addWidget(self.check)
         layout.addLayout(row2)
@@ -101,20 +108,25 @@ class AudioTrackCard(QWidget):
         active = self.track.enabled and not self.track.muted and self.track.volume > 0
         self.setProperty("active", "true" if active else "false")
         self.setProperty("muted", "true" if self.track.muted else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
+        if self.track.muted:
+            self.set_palette(GLASS_CARD_MUTED)
+        elif active:
+            self.set_palette(GLASS_CARD_ACTIVE)
+        else:
+            self.set_palette(GLASS_CARD)
 
     def set_interactive(self, on: bool) -> None:
         self.check.setEnabled(on)
         self.slider.setEnabled(on)
 
 
-class AudioPanel(QWidget):
+class AudioPanel(GlassSurface):
     """Liste scrollable des pistes + en-tête Tout / Aucun."""
+
     tracks_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, palette=GLASS_PANEL)
         self.setObjectName("audioPanel")
         self._rows: list[AudioTrackCard] = []
 
@@ -148,7 +160,7 @@ class AudioPanel(QWidget):
         scroll.setWidget(self._inner)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
+        self.fit_layout(outer, base=(10, 10, 10, 10))
         outer.setSpacing(10)
         outer.addLayout(header)
         outer.addWidget(scroll, 1)
