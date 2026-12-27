@@ -262,7 +262,9 @@ jobs:
           $zip = "dl\\$env:ASSET"
           if (-not (Test-Path $zip)) { throw "asset $env:ASSET absent de la release $env:TAG" }
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          $digest = gh api "repos/$env:REPO/releases/tags/$env:TAG" --jq ".assets[] | select(.name == \"$env:ASSET\") | .digest"
+          $rel = gh api "repos/$env:REPO/releases/tags/$env:TAG" | ConvertFrom-Json
+          $assetInfo = $rel.assets | Where-Object { $_.name -eq $env:ASSET } | Select-Object -First 1
+          $digest = if ($assetInfo) { [string]$assetInfo.digest } else { "" }
           $size = (Get-Item $zip).Length
           Write-Host "téléchargé: $zip ($([math]::Round($size / 1MB, 1)) Mo) sha256=$sha digest=$digest"
           "DOWNLOAD_SHA=$sha" >> $env:GITHUB_ENV
