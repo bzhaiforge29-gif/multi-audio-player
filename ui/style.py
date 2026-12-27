@@ -179,6 +179,57 @@ QDockWidget::title {
 #volPct { color: #9d97b5; font-size: 11px; min-width: 36px; }
 #volIcon { font-size: 13px; }
 
+/* ---------- Barre de crop ---------- */
+#cropBar {
+    background: rgba(14,12,24,0.80);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 18px;
+}
+#cropTitle { font-size: 12px; font-weight: 700; color: #ffffff; }
+#chipIn, #chipOut, #chipSpan {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 9px;
+    padding: 3px 8px;
+    font-size: 12px;
+    color: #d9d5ea;
+}
+#chipIn { color: #67e8f9; border-color: rgba(34,211,238,0.45); }
+#chipOut { color: #c4b5fd; border-color: rgba(167,139,250,0.45); }
+#chipSpan { color: #b9b4cf; }
+#cutBtn {
+    font-weight: 700; color: #ffffff; border: none; border-radius: 12px;
+    padding: 6px 14px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #8b5cf6, stop:1 #06b6d4);
+}
+#cutBtn:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #a78bfa, stop:1 #22d3ee);
+}
+#cutBtn:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #7c3aed, stop:1 #0891b2);
+}
+#cutBtn:disabled {
+    background: rgba(255,255,255,0.06);
+    color: rgba(236,234,244,0.30);
+    border: 1px solid rgba(255,255,255,0.05);
+}
+#cancelBtn { padding: 5px 12px; }
+#cropStatus { color: #9d97b5; font-size: 11px; }
+#cropStatus[kind="ok"] { color: #86efac; }
+#cropStatus[kind="error"] { color: #fca5a5; }
+#cutProgress {
+    background: rgba(255,255,255,0.08);
+    border: none; border-radius: 3px;
+}
+#cutProgress::chunk {
+    border-radius: 3px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #8b5cf6, stop:1 #22d3ee);
+}
+
 /* ---------- Divers ---------- */
 QScrollArea { border: none; background: transparent; }
 /* font-variant-numeric n'est pas supporté par les feuilles de style Qt

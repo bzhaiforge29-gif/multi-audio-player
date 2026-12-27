@@ -220,6 +220,15 @@ class MpvBackend(QObject):
     def toggle_pause(self) -> None:
         self._mpv.pause = not self._mpv.pause
 
+    def is_paused(self) -> bool:
+        """État de pause réel de mpv (l'UI ne doit pas se fier à un miroir local :
+        mpv démarre non pausé et peut changer d'état sans notifier si la valeur
+        n'a pas varié)."""
+        try:
+            return bool(self._mpv.pause)
+        except Exception:
+            return True
+
     def stop(self) -> None:
         self._mpv.command("stop")
 

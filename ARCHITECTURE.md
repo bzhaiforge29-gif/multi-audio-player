@@ -126,11 +126,60 @@ Le workflow `.github/workflows/release.yml` (runner `windows-latest`) :
 Aucune dépendance à installer côté utilisateur : le `.exe` embarque PySide6 et
 la DLL mpv.
 
-## 7. Limites connues du squelette (volontairement hors périmètre)
+## 7. Barre de crop et Cut (implémentés)
+
+### Modules
+
+| Fichier | Rôle |
+|---|---|
+| `player/crop.py` | `CropSelection` : modèle `[in, out]` **pur Python** (sans Qt/mpv). Invariants `0 <= in < out <= duration`, positions alignées sur la grille `k / fps` (précision à l'image près), `PlaybackAction` (`CONTINUE` / `SEEK_IN` / `LOOP` / `STOP`), `step_position`, `clamp_position`. |
+| `ui/crop_bar.py` | `CropTrack` (ruban peint : pellicule de vignettes, zone hors sélection assombrie, poignées cyan = début / violette = fin, tête de lecture, souris + molette + ← →) et `CropBar` (chips `In` / `Out` / durée en images, statut, progression, boucle, boutons Cut / Annuler / ↺). N'écoupe rien : émet `cut_requested`. |
+| `player/cutter.py` | Découpe réelle `cut_clip(src, start, end)` : **ffmpeg CLI** (`-ss` avant `-i` + réencodage libx264/AAC → début exact, pas de seek sur image-clé), repli **PyAV** si aucun binaire. Écriture atomique `*.part.mp4` puis `os.replace`, validation de la durée produite avant publication, annulation coopérative (`CancelToken` → `terminate()`/`kill()` du sous-processus), erreurs explicites (`CutError` / `CutCancelled` / `CutterUnavailable`). |
+| `player/cut_jobs.py` | `CutManager` : pool de threads (1 découpe à la fois), signaux Qt, identifiants de travail. Une nouvelle demande **annule** les travaux en vol ; un travail déjà annulé sort immédiatement ; toute exception devient `job_failed` — jamais de traceback dans Qt. |
+| `player/thumbs.py` | Extraction des vignettes du ruban par ffmpeg dans un thread de fond (annulable, génération datée pour ignorer un résultat périmé). |
+
+### Lecture limitée à la sélection
+
+`MainWindow._enforce_selection(pos)` est appelé à chaque `position_changed` de mpv
+et confronte la position à `CropSelection.playback_action()` :
+
+- `pos < in` → seek sur `in` ;
+- `pos >= out` → **pause** puis seek sur la dernière image (`out - 1 image`), ou
+  retour à `in` si la boucle est activée ;
+- anti-rafale : un seul seek correctif par 0,25 s (`_LIMIT_DEBOUNCE_S`).
+
+`toggle_play()` repart de `in` si la tête est hors sélection ou collée sur `out` ;
+`seek_to()` borne toute demande à `[in, out - 1 image]`.
+
+### Raccourcis
+
+| Touche | Action |
+|---|---|
+| `I` / `O` | définir le début / la fin sur la position courante |
+| `⌫` | effacer la sélection (vidéo entière) |
+| `L` | boucler la lecture sur la sélection |
+| `,` / `.` | ±1 image (idem sur le ruban, `Maj` = ×10 ; molette = ±1 image) |
+| `Ctrl+Entrée` | Cut — exporte `[in, out]` |
+| `Ctrl+O` | ouvrir un fichier (`O` seul = définir la fin) |
+
+### Cut : déroulement
+
+1. `CropBar.cut_btn` → `cut_requested` → `MainWindow.cut_selection()` ;
+2. destination `default_output_path()` : `<dossier source>/<nom>_cut_<in>-<out>.mp4`
+   (nom rendu unique si le fichier existe déjà) ;
+3. `CutManager.submit()` → thread de travail → `cut_clip()` ; la progression
+   remonte par `job_progress`, l'UI reste réactive ;
+4. succès → `job_finished` (statut « Clip exporté … »), échec → `job_failed`
+   (statut « Échec du Cut : … »), annulation → `job_cancelled` (aucun fichier
+   résiduel, le `*.part.mp4` est supprimé).
+
+Un clic répété sur « Cut » remplace le travail en cours : la rafale ne peut ni
+geler l'UI ni laisser de fichier temporaire.
+
+## 8. Limites connues
 
 - **Pas de glassmorphisme / flou** : seul le thème « verre fumé » hérité du
   dépôt de base est présent (ni Mica/Acrylic, ni blur temps réel).
-- **Pas de barre de crop ni de cut** : à implémenter dans les chantiers dédiés.
 - Le fond du `QMainWindow` est un dégradé sombre issu du thème de base ; la
   règle `QWidget { background: transparent }` doit rester **avant** la règle
   `QMainWindow` (l'ordre des règles Qt départage les spécificités égales).
@@ -141,3 +190,13 @@ la DLL mpv.
   pause** se pose ~0,15 s avant la position demandée (mesuré en headless,
   libmpv 0.41) ; sans le graphe, la position est exacte. À vérifier côté Win11
   lors de la validation de la release.
+- **Un seul cœur libmpv par processus de test** : avec `force_window=True`,
+  libmpv ne supporte pas d'enchaîner les créations/destructions de cœurs sous
+  X11 — `mpv.terminate()` se bloque au bout de quelques cœurs (reproduit sur
+  Xvfb, indépendant du code de l'application). Les fixtures `window` sont donc
+  de portée module (fenêtre partagée, état réinitialisé entre tests) et les
+  tests E2E mpv (`CROP_E2E=1`) se lancent dans leur propre invocation :
+  `CROP_E2E=1 xvfb-run -a python -m pytest tests/test_crop_playback_e2e.py -q`.
+- `tests/conftest.py` ne force `QT_QPA_PLATFORM=offscreen` que si `DISPLAY` est
+  absent : sous `xvfb-run` il faut la plateforme `xcb`, sinon `winId()` n'est
+  pas une vraie fenêtre X et libmpv tue le processus (`X Error: BadWindow`).
