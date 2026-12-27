@@ -1,13 +1,18 @@
-"""Barre de contrôles flottante en verre fumé.
+"""Barre de contrôles flottante : surface de verre (glassmorphisme).
 
 Une seule rangée, bien aérée :  ouvrir | lecture | stop | temps | progression
-| volume global | plein écran. Le bouton lecture est la pilule dégradée,
-c'est le seul élément « fort » de la barre.
+|| volume global | plein écran. Le bouton lecture est la pilule dégradée,
+c'est le seul élément « fort » de la barre. Le fond translucide (alpha
+0.24), la bordure 1 px claire, les coins arrondis et l'ombre douce sont
+peints par :class:`ui.glass.GlassSurface` ; le flou vidéo temps réel y est
+appliqué par :class:`ui.glass.VideoFrost`.
 """
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QWidget
+
+from ui.glass import GLASS_OVERLAY, GlassSurface
 
 
 def fmt_time(seconds: float) -> str:
@@ -17,7 +22,7 @@ def fmt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-class ControlsBar(QWidget):
+class ControlsBar(GlassSurface):
     play_pause_clicked = Signal()
     stop_clicked = Signal()
     seek_requested = Signal(float)     # position visée en secondes
@@ -26,7 +31,7 @@ class ControlsBar(QWidget):
     open_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, palette=GLASS_OVERLAY)
         self.setObjectName("controlsBar")
         self._duration = 0.0
         self._position = 0.0
@@ -73,7 +78,7 @@ class ControlsBar(QWidget):
         self.fs_btn.setFixedSize(40, 40)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        self.fit_layout(layout, base=(12, 10, 12, 10))
         layout.setSpacing(10)
         layout.addWidget(self.open_btn)
         layout.addWidget(self.play_btn)

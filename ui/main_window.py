@@ -1,18 +1,27 @@
 """Fenêtre principale : vidéo centrée + barre de contrôles flottante,
-dock latéral « pistes audio », menus, raccourcis, drag & drop avec halo."""
+dock latéral « pistes audio », menus, raccourcis, drag & drop avec halo.
+
+L'habillage est en glassmorphisme : fond « aurore » peint par la fenêtre
+(:class:`ui.glass.AuroraBackdrop`), panneaux de verre translucides
+(:class:`ui.glass.GlassSurface`) et flou léger temps réel derrière la barre de
+contrôle (:class:`ui.glass.VideoFrost`). L'ensemble est piloté par
+:class:`ui.glass.GlassController`.
+"""
 from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtCore import QRectF, Qt, QUrl
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QGridLayout,
                                QMainWindow, QWidget)
 
 from player.backend import MpvBackend, VIDEO_EXTS
 from player.mixer import AudioMixer
 from ui.audio_panel import AudioPanel
+from ui.backdrop import BackdropMode
 from ui.controls import ControlsBar
+from ui.glass import GlassController
 from ui.video_widget import VideoWidget
 
 VIDEO_FILTER = "Vidéos (*" + " *".join(VIDEO_EXTS) + ");;Tous les fichiers (*)"
@@ -55,6 +64,11 @@ class MainWindow(QMainWindow):
         dock.setMinimumWidth(340)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
 
+        # --- glassmorphisme : fond aurore + panneaux de verre + flou vidéo ---
+        self.glass = GlassController(self, over_video=[self.controls],
+                                     over_chrome=[self.audio_panel],
+                                     video_anchor=self.video)
+
         # --- menu ---
         menu = self.menuBar().addMenu("&Fichier")
         open_act = QAction("Ouvrir…", self)
@@ -77,6 +91,7 @@ class MainWindow(QMainWindow):
         self.backend.position_changed.connect(self.controls.set_position)
         self.backend.duration_changed.connect(self.controls.set_duration)
         self.backend.pause_changed.connect(self.controls.set_paused)
+        self.backend.pause_changed.connect(lambda paused: self.glass.set_playing(not paused))
         self.backend.file_loaded.connect(self._on_file_loaded)
         self.backend.eof_reached.connect(lambda: self.controls.set_paused(True))
         self.backend.audio_tracks_changed.connect(self._on_audio_tracks)
@@ -97,6 +112,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     def start_player(self) -> None:
         """À appeler après show() : le winId natif est alors disponible."""
+        self.glass.install()
         self.backend.attach_video(int(self.video.winId()))
         self.backend.set_volume(self.controls.volume_slider.value())
 
@@ -110,6 +126,7 @@ class MainWindow(QMainWindow):
         self.video.overlay.hide()  # la vidéo prend la place de la carte de drop
         self.video.set_drag_active(False)
         self.backend.load(path)
+        self.glass.set_playing(True)   # le flou vidéo redémarre avec la lecture
 
     def _on_file_loaded(self, path: str) -> None:
         name = os.path.basename(path) if path else "MultiAudio Player"
@@ -138,6 +155,30 @@ class MainWindow(QMainWindow):
             self.showNormal()
         else:
             self.showFullScreen()
+        # le handle natif peut changer : on repose le backdrop et le flou d'aurore
+        self.glass.reapply()
+        self.glass.schedule_chrome_refresh()
+
+    # --- peinture du fond « aurore » (le reste est en QSS / GlassSurface) ---
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt)
+        painter = QPainter(self)
+        if self.glass.mode is BackdropMode.DISABLED:
+            painter.fillRect(self.rect(), QColor(12, 10, 20))   # repli opaque
+        elif not self.glass.native_active():
+            self.glass.aurora.paint(painter, QRectF(self.rect()))
+        painter.end()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt)
+        super().resizeEvent(event)
+        glass = getattr(self, "glass", None)
+        if glass is not None:
+            glass.schedule_chrome_refresh()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (Qt)
+        glass = getattr(self, "glass", None)
+        if glass is not None:
+            glass.shutdown()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ #
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt)
