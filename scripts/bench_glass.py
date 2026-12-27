@@ -50,6 +50,17 @@ def cpu_seconds() -> float:
     return ru.ru_utime + ru.ru_stime
 
 
+def rss_mb() -> float | None:
+    """RSS courant du process en Mo (Linux : /proc/self/statm)."""
+    try:
+        with open("/proc/self/statm", encoding="ascii") as fh:
+            champs = fh.read().split()
+        pages = int(champs[1])
+        return round(pages * os.sysconf("SC_PAGE_SIZE") / 1048576.0, 1)
+    except Exception:
+        return None
+
+
 def mpv_prop(backend, name: str):
     """Lit une propriété mpv par son nom exact (``frame-drop-count``…)."""
     try:
@@ -92,7 +103,7 @@ def main() -> int:
 
     win.load_file(args.video)
 
-    lag = {"max_ms": 0.0, "samples": 0, "over_50ms": 0}
+    lag = {"max_ms": 0.0, "samples": 0, "over_50ms": 0, "rss": []}
     last = [time.perf_counter()]
 
     def tick() -> None:
@@ -104,6 +115,9 @@ def main() -> int:
         lag["max_ms"] = max(lag["max_ms"], delta if lag["samples"] else 0.0)
         lag["samples"] += 1
         last[0] = now
+        rss = rss_mb()
+        if rss is not None:
+            lag["rss"].append(rss)
 
     ticker = QTimer()
     ticker.setInterval(20)
@@ -116,6 +130,7 @@ def main() -> int:
         last[0] = time.perf_counter()
         state["t0"] = time.perf_counter()
         state["cpu0"] = cpu_seconds()
+        state["rss0"] = rss_mb()
         state["props0"] = {p: mpv_prop(win.backend, p) for p in PROPS}
 
     def finish() -> None:
@@ -169,6 +184,9 @@ def main() -> int:
                 "controls": win.controls.cache_builds,
                 "audio_panel": win.audio_panel.cache_builds,
             },
+            "rss_mb_start": state.get("rss0"),
+            "rss_mb_avg": round(sum(lag["rss"]) / len(lag["rss"]), 1) if lag["rss"] else None,
+            "rss_mb_peak": max(lag["rss"]) if lag["rss"] else None,
             "cores": os.cpu_count(),
         }
         text = json.dumps(result, indent=2, ensure_ascii=False)

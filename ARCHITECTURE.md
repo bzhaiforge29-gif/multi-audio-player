@@ -263,3 +263,16 @@ matrice de repli). DA, repli et protocole de mesure détaillés dans
 - À l'arrêt sur `end`, mpv coupe la lecture entre deux observations `time-pos` :
   le temps affiché peut rester 1 à 2 images avant `out - 1 image` (le fichier
   exporté, lui, est calé à l'image).
+- **Copie d'écran X11 sans compositeur** : la barre de contrôle est une fenêtre
+  native enfant (promue par Qt parce qu'elle recouvre la surface vidéo native
+  mpv). Sous Xvfb (aucun compositeur), elle apparaît **noire** dans une copie
+  d'écran X alors que le rendu Qt est correct (`QWidget.grab()`, voir
+  `docs/verif/`). La composition à l'écran dépend du compositeur (DWM sous
+  Windows 11). À confirmer visuellement sur Windows 11.
+- **Latence de boucle Qt sous Xvfb 2 vCPU** : jusqu'à ~230 ms mesurés en
+  lecture 1080p, identique avec `MULTIAUDIO_GLASS=0` et barre de crop masquée
+  (`scripts/bench_glass.py`, `VERIFICATION.md` §3) → décodage 1080p + rendu X11
+  logiciel, pas le flou.
+- Le Cut réencode toujours en H.264/AAC et le clip exporté fait la durée
+  demandée + 1 image (0,02–0,03 s mesurés).
+- Checklist fonctionnelle et mesures : [VERIFICATION.md](VERIFICATION.md).

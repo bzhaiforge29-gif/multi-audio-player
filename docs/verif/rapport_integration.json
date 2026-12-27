@@ -1,0 +1,401 @@
+{
+  "generated_at": "2026-12-27 18:18:31",
+  "glass_mode": "in_app_glass / disabled",
+  "checks_total": 28,
+  "checks_failed": 0,
+  "checks": [
+    {
+      "file": "MP4 1080p",
+      "item": "ouverture du fichier",
+      "status": "ok",
+      "observed": {
+        "path": "sample_1080p.mp4",
+        "duration_s": 12.0,
+        "fps": 30.0,
+        "frames": 360,
+        "title": "sample_1080p.mp4 — MultiAudio Player"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "lecture / pause (bouton de la barre)",
+      "status": "ok",
+      "observed": {
+        "bouton_avant_clic": "▶",
+        "avance_s": 0.733,
+        "bouton_en_lecture": "⏸",
+        "bouton_en_pause": "▶",
+        "derive_en_pause_s": 0.0
+      },
+      "detail": "au chargement, mpv démarre sans changer la propriété pause : pause_changed est réémis sur FILE_LOADED (correctif d'intégration)"
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "seek (barre de progression + saut relatif)",
+      "status": "ok",
+      "observed": {
+        "cible_s": 6.0,
+        "position_s": 6.0,
+        "ecart_s": 0.0,
+        "delta_relatif_s": -5.0,
+        "cible_relatif_s": 1.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "volume (slider + bouton mute)",
+      "status": "ok",
+      "observed": {
+        "slider_35": 35.0,
+        "mute": 0.0,
+        "retabli": 35.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "flou glassmorphisme pendant la lecture",
+      "status": "ok",
+      "observed": {
+        "mode": "in-app-glass",
+        "frost_fps": 6,
+        "captures_1_5s": 9,
+        "hits_1_5s": 9,
+        "image_flou_px": [
+          569,
+          72
+        ],
+        "panneau_verre_alimente": true,
+        "captures_en_pause": 0,
+        "screenshot": "../screenshots/lecture_MP4_1080p.png"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "poignées de crop début/fin (glisser à la souris)",
+      "status": "ok",
+      "observed": {
+        "in_s": 2.4,
+        "in_cible_s": 2.4,
+        "out_s": 7.2,
+        "out_cible_s": 7.2,
+        "ecart_in_s": 0.0,
+        "ecart_out_s": 0.0,
+        "chips": {
+          "in": "In  00:02.400",
+          "out": "Out  00:07.200",
+          "span": "4.800 s · 144 img"
+        },
+        "images": 144
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "lecture bornée à la sélection (arrêt sur out)",
+      "status": "ok",
+      "observed": {
+        "arret_s": 7.2,
+        "attendu_s": 7.167,
+        "out_s": 7.2,
+        "ecart_images": 1.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "Cut (clic sur ✂ Cut) → clip exporté",
+      "status": "ok",
+      "observed": {
+        "clip": "sample_1080p_cut_00m02s400-00m07s200_3.mp4",
+        "duree_clip_s": 4.823,
+        "duree_attendue_s": 4.8,
+        "codecs": "h264,video aac,audio",
+        "statut": "Clip exporté : sample_1080p_cut_00m02s400-00m07s200_3.mp4 (4.823 s)"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MP4 1080p",
+      "item": "relecture du fichier exporté (clip)",
+      "status": "ok",
+      "observed": {
+        "charge": true,
+        "duree_mpv_s": 4.823,
+        "duree_ffprobe_s": 4.823,
+        "avance_s": 0.733
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "ouverture du fichier",
+      "status": "ok",
+      "observed": {
+        "path": "sample_360p.mkv",
+        "duration_s": 10.023,
+        "fps": 25.0,
+        "frames": 251,
+        "title": "sample_360p.mkv — MultiAudio Player"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "lecture / pause (bouton de la barre)",
+      "status": "ok",
+      "observed": {
+        "bouton_avant_clic": "▶",
+        "avance_s": 0.76,
+        "bouton_en_lecture": "⏸",
+        "bouton_en_pause": "▶",
+        "derive_en_pause_s": 0.0
+      },
+      "detail": "au chargement, mpv démarre sans changer la propriété pause : pause_changed est réémis sur FILE_LOADED (correctif d'intégration)"
+    },
+    {
+      "file": "MKV 360p",
+      "item": "seek (barre de progression + saut relatif)",
+      "status": "ok",
+      "observed": {
+        "cible_s": 5.01,
+        "position_s": 5.001,
+        "ecart_s": 0.009,
+        "delta_relatif_s": -5.0,
+        "cible_relatif_s": 0.001
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "volume (slider + bouton mute)",
+      "status": "ok",
+      "observed": {
+        "slider_35": 35.0,
+        "mute": 0.0,
+        "retabli": 35.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "flou glassmorphisme pendant la lecture",
+      "status": "ok",
+      "observed": {
+        "mode": "in-app-glass",
+        "frost_fps": 6,
+        "captures_1_5s": 9,
+        "hits_1_5s": 9,
+        "image_flou_px": [
+          569,
+          72
+        ],
+        "panneau_verre_alimente": true,
+        "captures_en_pause": 0,
+        "screenshot": "../screenshots/lecture_MKV_360p.png"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "poignées de crop début/fin (glisser à la souris)",
+      "status": "ok",
+      "observed": {
+        "in_s": 2.0,
+        "in_cible_s": 2.0,
+        "out_s": 6.0,
+        "out_cible_s": 6.01,
+        "ecart_in_s": 0.0,
+        "ecart_out_s": 0.01,
+        "chips": {
+          "in": "In  00:02.000",
+          "out": "Out  00:06.000",
+          "span": "4.000 s · 100 img"
+        },
+        "images": 100
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "lecture bornée à la sélection (arrêt sur out)",
+      "status": "ok",
+      "observed": {
+        "arret_s": 5.96,
+        "attendu_s": 5.96,
+        "out_s": 6.0,
+        "ecart_images": 0.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "Cut (clic sur ✂ Cut) → clip exporté",
+      "status": "ok",
+      "observed": {
+        "clip": "sample_360p_cut_00m02s000-00m06s000_2.mp4",
+        "duree_clip_s": 4.024,
+        "duree_attendue_s": 4.0,
+        "codecs": "h264,video aac,audio",
+        "statut": "Clip exporté : sample_360p_cut_00m02s000-00m06s000_2.mp4 (4.024 s)"
+      },
+      "detail": ""
+    },
+    {
+      "file": "MKV 360p",
+      "item": "relecture du fichier exporté (clip)",
+      "status": "ok",
+      "observed": {
+        "charge": true,
+        "duree_mpv_s": 4.023,
+        "duree_ffprobe_s": 4.024,
+        "avance_s": 0.76
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "ouverture du fichier",
+      "status": "ok",
+      "observed": {
+        "path": "sample_short.avi",
+        "duration_s": 6.04,
+        "fps": 25.0,
+        "frames": 151,
+        "title": "sample_short.avi — MultiAudio Player"
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "lecture / pause (bouton de la barre)",
+      "status": "ok",
+      "observed": {
+        "bouton_avant_clic": "▶",
+        "avance_s": 0.72,
+        "bouton_en_lecture": "⏸",
+        "bouton_en_pause": "▶",
+        "derive_en_pause_s": 0.0
+      },
+      "detail": "au chargement, mpv démarre sans changer la propriété pause : pause_changed est réémis sur FILE_LOADED (correctif d'intégration)"
+    },
+    {
+      "file": "AVI court",
+      "item": "seek (barre de progression + saut relatif)",
+      "status": "ok",
+      "observed": {
+        "cible_s": 3.02,
+        "position_s": 3.02,
+        "ecart_s": 0.0,
+        "delta_relatif_s": -3.02,
+        "cible_relatif_s": 0.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "volume (slider + bouton mute)",
+      "status": "ok",
+      "observed": {
+        "slider_35": 35.0,
+        "mute": 0.0,
+        "retabli": 35.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "flou glassmorphisme pendant la lecture",
+      "status": "ok",
+      "observed": {
+        "mode": "in-app-glass",
+        "frost_fps": 6,
+        "captures_1_5s": 9,
+        "hits_1_5s": 9,
+        "image_flou_px": [
+          569,
+          72
+        ],
+        "panneau_verre_alimente": true,
+        "captures_en_pause": 0,
+        "screenshot": "../screenshots/lecture_AVI_court.png"
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "poignées de crop début/fin (glisser à la souris)",
+      "status": "ok",
+      "observed": {
+        "in_s": 1.2,
+        "in_cible_s": 1.21,
+        "out_s": 3.6,
+        "out_cible_s": 3.62,
+        "ecart_in_s": 0.01,
+        "ecart_out_s": 0.02,
+        "chips": {
+          "in": "In  00:01.200",
+          "out": "Out  00:03.600",
+          "span": "2.400 s · 60 img"
+        },
+        "images": 60
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "lecture bornée à la sélection (arrêt sur out)",
+      "status": "ok",
+      "observed": {
+        "arret_s": 3.6,
+        "attendu_s": 3.56,
+        "out_s": 3.6,
+        "ecart_images": 1.0
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "Cut (clic sur ✂ Cut) → clip exporté",
+      "status": "ok",
+      "observed": {
+        "clip": "sample_short_cut_00m01s200-00m03s600_2.mp4",
+        "duree_clip_s": 2.424,
+        "duree_attendue_s": 2.4,
+        "codecs": "h264,video aac,audio",
+        "statut": "Clip exporté : sample_short_cut_00m01s200-00m03s600_2.mp4 (2.424 s)"
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "relecture du fichier exporté (clip)",
+      "status": "ok",
+      "observed": {
+        "charge": true,
+        "duree_mpv_s": 2.423,
+        "duree_ffprobe_s": 2.424,
+        "avance_s": 0.8
+      },
+      "detail": ""
+    },
+    {
+      "file": "AVI court",
+      "item": "cas limite in = 0, out = fin (vidéo entière)",
+      "status": "ok",
+      "observed": {
+        "in_s": 0.0,
+        "out_s": 6.04,
+        "duree_s": 6.04,
+        "lecture_jusquau_bout": true,
+        "position_fin_s": 6.0,
+        "clip": "sample_short_cut_00m00s000-00m06s040.mp4",
+        "duree_clip_s": 6.064
+      },
+      "detail": ""
+    }
+  ]
+}

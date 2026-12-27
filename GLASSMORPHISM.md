@@ -139,6 +139,12 @@ QT_QPA_PLATFORM` avant `xvfb-run`.)
 - Captures réelles sous Xvfb : mode `IN_APP_GLASS`, flou vidéo actif 6 Hz
   (`captures` qui avancent pendant la lecture, timer arrêté à la pause,
   dernière image de flou conservée).
+- Sur la branche intégrée (`feat/integration-lecteur`, glassmorphisme + barre de
+  crop) : `114 passed, 5 skipped` (Qt offscreen), `5 passed` en E2E mpv sous
+  Xvfb, checklist fonctionnelle 28/28 (`scripts/integration_check.py`) et
+  nouvelle mesure 1080p : surcoût du flou ≈ 0,9 point d'un cœur, 1,46–1,84 %
+  d'un cœur dans le rafraîchissement du flou, 0 image perdue, RSS inchangé.
+  Détail dans [VERIFICATION.md](VERIFICATION.md).
 
 ## 6. Limites connues
 
@@ -156,3 +162,8 @@ QT_QPA_PLATFORM` avant `xvfb-run`.)
 - Le flou de la carte « dépose une vidéo ici » provient de l'aurore (fond de
   fenêtre) ; la carte est recouverte par la surface mpv dès qu'une vidéo est
   chargée (limite héritée du squelette).
+- **Copie d'écran X11 sans compositeur** : la barre de contrôle est une fenêtre
+  native enfant (elle recouvre la surface vidéo native mpv). Sous Xvfb, sans
+  compositeur, elle apparaît noire dans une copie d'écran X alors que le rendu
+  Qt est correct (`QWidget.grab()`, `docs/verif/*.png`). À confirmer
+  visuellement sur Windows 11 (DWM composite les fenêtres natives).

@@ -4,11 +4,14 @@ Lecteur vidéo **Python 3.11+ / PySide6 / python-mpv** avec **mixage audio
 multi-pistes en temps réel** via un graphe `lavfi-complex` + `amix` reconstruit
 à la volée (débouncé à 150 ms, lecture jamais interrompue).
 
-> **Branche de travail.** Le développement du lecteur avec barre de crop se fait
-> sur la branche **`feat/video-player-crop`** de ce dépôt (pas de fork) :
-> `main` reste la version livrée v1.1, l'historique, les tags et le workflow de
-> release Windows restent au même endroit. Stack et arborescence détaillées dans
-> [ARCHITECTURE.md](ARCHITECTURE.md).
+> **Branche de travail.** Le squelette et la barre de crop ont été développés
+> sur **`feat/video-player-crop`**, le glassmorphisme sur **`feat/glassmorphism`**
+> et le crop/Cut sur **`feat/barre-crop`** ; l'état intégré et vérifié (les deux
+> chantiers fusionnés) est la branche **`feat/integration-lecteur`** de ce dépôt
+> (pas de fork) : `main` reste la version livrée v1.1, l'historique, les tags et
+> le workflow de release Windows restent au même endroit. Stack et arborescence
+> détaillées dans [ARCHITECTURE.md](ARCHITECTURE.md), vérification dans
+> [VERIFICATION.md](VERIFICATION.md).
 
 ## Lancement
 
@@ -28,6 +31,19 @@ xvfb** : `CROP_E2E=1 xvfb-run -a python -m pytest tests/test_crop_playback_e2e.p
 Vérification automatique : le workflow `.github/workflows/ci.yml` exécute
 `python main.py --smoke-test` sur un runner `windows-latest` (x64) et les tests
 unitaires sur `ubuntu-latest` (Qt offscreen) à chaque push sur `feat/**`.
+
+Checklist fonctionnelle d'acceptation (ouverture, lecture/pause, seek, volume,
+flou glassmorphisme, poignées de crop, Cut, relecture du clip, cas limites
+`in = 0` / `out = fin`), exécutable et rejouable :
+
+```bash
+xvfb-run -a -s "-screen 0 1440x900x24" python scripts/integration_check.py \
+    --mp4 fixtures/sample_1080p.mp4 --mkv fixtures/sample_360p.mkv \
+    --short fixtures/sample_short.avi --out rapport.json --screenshots docs/verif
+```
+
+Résultats du dernier passage (28/28 points, mesures CPU/mémoire du flou,
+limitations) : [VERIFICATION.md](VERIFICATION.md).
 
 ## Téléchargement (Windows)
 
