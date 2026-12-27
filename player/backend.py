@@ -159,6 +159,11 @@ class MpvBackend(QObject):
                 self.file_loaded.emit(path)
                 # Sécurité : réémettre depuis l'état courant.
                 self._emit_audio_tracks()
+                # mpv démarre la lecture sans changer la propriété « pause »
+                # (elle était déjà False) : l'observer ne se déclenche donc pas
+                # et l'UI resterait sur ▶ pendant la lecture. On réémet l'état
+                # réel après chaque chargement.
+                self.pause_changed.emit(self.is_paused())
             elif eid == _END_FILE:
                 self.eof_reached.emit()
         except Exception:

@@ -186,6 +186,19 @@ def test_loop_replays_selection(qapp, session):
     assert pump(qapp, lambda: is_paused(win), timeout=4.0)
 
 
+def test_play_button_reflects_playback(qapp, session):
+    """Le bouton de la barre suit l'état réel de mpv : ⏸ en lecture, ▶ en pause."""
+    win, _log = session
+    win.backend.play()
+    assert pump(qapp, lambda: not is_paused(win), timeout=4.0)
+    assert pump(qapp, lambda: win.controls.play_btn.text() == "⏸", timeout=2.0), \
+        "le bouton reste sur ▶ pendant la lecture (pause_changed non émis)"
+    win.backend.pause()
+    assert pump(qapp, lambda: win.controls.play_btn.text() == "▶", timeout=3.0), \
+        "le bouton ne revient pas sur ▶ à la pause"
+    assert win._paused is True
+
+
 @pytest.mark.skipif(not cutter.find_ffmpeg(), reason="ffmpeg requis")
 def test_ui_cut_while_loaded_produces_valid_clip(qapp, session):
     win, _log = session
