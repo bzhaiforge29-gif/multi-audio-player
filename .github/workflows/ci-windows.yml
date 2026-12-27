@@ -63,4 +63,6 @@ jobs:
         run: python main.py --smoke-test
 
       - name: Tests unitaires du squelette
-        run: python -m pytest tests/test_skeleton.py -vv -x
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python -m pytest tests/test_skeleton.py -q
