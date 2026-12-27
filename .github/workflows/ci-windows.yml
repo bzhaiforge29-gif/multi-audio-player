@@ -1,0 +1,66 @@
+name: CI Windows (squelette lecteur)
+
+on:
+  push:
+    branches: ["feat/**", "ci/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: démarrage Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Télécharger libmpv officielle (x86_64, LGPL)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $assetUrl = $null
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              $rel = gh api repos/mpv-player/mpv/releases/latest --jq '.assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+              if ($rel) { $assetUrl = ($rel | Select-Object -First 1).Trim(); break }
+            } catch {
+              Write-Host "mpv API attempt $i failed: $($_.Exception.Message)"
+              Start-Sleep -Seconds 10
+            }
+          }
+          if (-not $assetUrl) {
+            $rels = gh api "repos/mpv-player/mpv/releases?per_page=10" --jq '.[].assets[] | select(.name | test("libmpv.*x86_64.*lgpl.*\\.zip"; "i")) | .browser_download_url'
+            if ($rels) { $assetUrl = ($rels | Select-Object -First 1).Trim() }
+          }
+          if (-not $assetUrl) { throw "Aucun ZIP libmpv x86_64 LGPL dans les releases mpv" }
+          Invoke-WebRequest -Uri $assetUrl -OutFile libmpv.zip -UseBasicParsing -TimeoutSec 300
+          Expand-Archive -Path libmpv.zip -DestinationPath libmpv_src -Force
+          $dll = Get-ChildItem -Recurse -File libmpv_src -Include "libmpv-2.dll","mpv-2.dll" |
+                 Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll absent de l'archive" }
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\mpv-2.dll"
+          Copy-Item $dll.FullName "$env:GITHUB_WORKSPACE\libmpv-2.dll"
+          # python-mpv cherche mpv-2.dll dans le PATH (chemins absolus uniquement)
+          "$env:GITHUB_WORKSPACE" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip --retries 5 --timeout 60
+          pip install -r requirements.txt pytest --retries 5 --timeout 60
+
+      - name: Démarrage de l'application (smoke test)
+        run: python main.py --smoke-test
+
+      - name: Tests unitaires du squelette
+        run: python -m pytest tests/test_skeleton.py -vv -x
