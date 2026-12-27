@@ -48,9 +48,18 @@ def check_skeleton(win: MainWindow) -> list[str]:
     for label, widget, expected in (
         ("zone d'affichage vidéo", win.video, "videoArea"),
         ("barre de contrôle", win.controls, "controlsBar"),
+        ("barre de crop", win.crop, "cropBar"),
     ):
         if widget.objectName() != expected:
             problems.append(f"{label} : objectName {widget.objectName()!r} != {expected!r}")
+    # Barre de crop : les deux poignées (in / out) et l'action Cut sont exposées.
+    for attr in ("track", "cut_btn", "in_chip", "out_chip"):
+        if getattr(win.crop, attr, None) is None:
+            problems.append(f"barre de crop : {attr} manquant")
+    if not callable(getattr(win.crop, "set_in_at_playhead", None)):
+        problems.append("barre de crop : set_in_at_playhead() manquant")
+    if not callable(getattr(win.crop, "set_out_at_playhead", None)):
+        problems.append("barre de crop : set_out_at_playhead() manquant")
     for method in ("load", "play", "pause", "toggle_pause", "seek", "seek_relative", "set_volume"):
         if not callable(getattr(win.backend, method, None)):
             problems.append(f"module de lecture : {method}() manquant")

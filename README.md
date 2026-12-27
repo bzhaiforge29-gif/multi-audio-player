@@ -20,7 +20,10 @@ python main.py --smoke-test                 # vérifie le démarrage (affiche SM
 ```
 
 Sous Linux sans écran : `xvfb-run -a python main.py --smoke-test` ou
-`QT_QPA_PLATFORM=offscreen`. Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
+`QT_QPA_PLATFORM=offscreen`. Tests :
+`QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
+Tests E2E mpv (lecture réellement bornée à la sélection) — **fichier seul, sous
+xvfb** : `CROP_E2E=1 xvfb-run -a python -m pytest tests/test_crop_playback_e2e.py -q`.
 
 Vérification automatique : le workflow `.github/workflows/ci.yml` exécute
 `python main.py --smoke-test` sur un runner `windows-latest` (x64) et les tests
@@ -38,7 +41,16 @@ Rendez-vous dans l'onglet **Releases** de ce dépôt et téléchargez
 - Mix temps réel de toutes les pistes cochées (`amix`)
 - Contrôles classiques : play/pause, stop, barre de progression, volume global, plein écran
 - Drag & drop de fichiers vidéo sur la fenêtre
-- Raccourcis : Espace (play/pause), F (plein écran), ←/→ (seek ±5 s), O (ouvrir)
+- **Barre de crop** sous la vidéo : ruban de vignettes, poignées **début (cyan)** et
+  **fin (violette)** déplaçables à la souris (précision à l'image près), zone hors
+  sélection assombrie, tête de lecture, temps in/out/durée affichés en direct
+- **Lecture limitée à la sélection** : arrêt sur la dernière image de `[in, out]`,
+  ou boucle sur la sélection (bouton 🔁 / touche `L`)
+- **Cut** : export du clip `[in, out]` en MP4 H.264/AAC (ffmpeg, repli PyAV), écriture
+  atomique, progression, annulation (bouton « Annuler ») et erreurs explicites
+- Raccourcis : Espace (play/pause), F (plein écran), ←/→ (seek ±5 s),
+  `I` (définir le début), `O` (définir la fin), `⌫` (effacer la sélection),
+  `L` (boucle), `,`/`.` (±1 image), `Ctrl+Entrée` (Cut), `Ctrl+O` (ouvrir)
 
 ## Depuis les sources
 
@@ -87,14 +99,24 @@ multi-audio-player/
 ├── player/
 │   ├── __init__.py
 │   ├── backend.py               # module de lecture : wrapper python-mpv (signaux Qt)
+│   ├── crop.py                  # modèle de sélection [in, out] (pur Python, sans Qt)
+│   ├── cutter.py                # découpe ffmpeg / PyAV (atomique, annulable, validée)
+│   ├── cut_jobs.py              # CutManager : file de découpes hors thread UI
+│   ├── thumbs.py                # extraction des vignettes du ruban (ffmpeg)
 │   ├── tracks.py                # modèle AudioTrack (enabled/volume/mute/solo)
 │   └── mixer.py                 # graphe lavfi-complex + amix dynamique (debouncé)
 ├── tests/
+│   ├── test_crop_model.py       # invariants in < out, grille d'images, actions de lecture
+│   ├── test_crop_bar.py         # poignées à la souris, raccourcis, lecture bornée, Cut
+│   ├── test_crop_playback_e2e.py# E2E mpv réel (CROP_E2E=1, xvfb)
+│   ├── test_cutter.py           # découpes MP4/MKV/AVI, annulation, rafales, erreurs
+│   ├── test_cut_jobs.py         # CutManager (file, annulation, rafale de demandes)
 │   ├── test_mixer_filter.py     # construction du graphe amix
 │   └── test_skeleton.py         # contrat du squelette (zones + API de lecture)
 └── ui/
     ├── __init__.py
     ├── main_window.py           # fenêtre principale : assemblage, menus, raccourcis, drag & drop
+    ├── crop_bar.py              # barre de crop : ruban, poignées, chips, Cut/Annuler
     ├── video_widget.py          # zone d'affichage vidéo
     ├── controls.py              # barre de contrôle : play/pause/stop/seek/volume/plein écran
     ├── audio_panel.py           # lignes checkbox + slider + M + S
