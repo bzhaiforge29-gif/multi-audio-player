@@ -238,8 +238,8 @@ jobs:
               --notes-file "${NOTES}" \
               --latest
           fi
-          gh release view "${TAG}" --repo "${REPO}" --json tagName,url,isLatest,assets \
-            --jq '{tag: .tagName, url: .url, latest: .isLatest, assets: [.assets[].name]}'
+          gh api "repos/${REPO}/releases/tags/${TAG}" \
+            --jq '{tag: .tag_name, url: .html_url, draft: .draft, prerelease: .prerelease, assets: [.assets[].name]}'
 
   verify-release:
     name: vérification de la release publiée (téléchargement + exécution)
