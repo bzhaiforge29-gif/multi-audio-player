@@ -105,14 +105,15 @@ python main.py --smoke-test                 # démarre, vérifie les 4 zones, qu
   le module de lecture sont en place (2 sinon). Utilisable sous Windows 11
   comme sous Linux (`xvfb-run` ou `QT_QPA_PLATFORM=offscreen`).
 - Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
-- CI Windows : `.github/workflows/ci-windows.yml` rejoue `python main.py
-  --smoke-test` puis les tests (`QT_QPA_PLATFORM=windows`) sur `windows-latest`
-  (x64) à chaque push sur `feat/**`. Sur ce runner, la création d'un cœur
-  libmpv dans le processus pytest fait parfois remonter au faulthandler une
-  exception transitoire (`code 0xe24c4a02`, thread sans frame Python) : le
-  job reste vert et le smoke test (processus séparé) n'en produit pas. Le
-  fixture `window` de `tests/test_skeleton.py` est donc au scope module (un
-  seul cœur libmpv par session de tests).
+- CI : `.github/workflows/ci.yml` — job `smoke-windows` (`windows-latest` x64 :
+  libmpv officielle + `python main.py --smoke-test`) et job `tests-linux`
+  (`ubuntu-latest`, `QT_QPA_PLATFORM=offscreen`, `pytest tests/test_skeleton.py`),
+  déclenchés sur chaque push `feat/**`. Les tests ne tournent pas dans le même
+  job que le smoke test : dans un processus pytest sur le runner Windows, la
+  création d'un cœur libmpv fait remonter au faulthandler une exception
+  transitoire (`code 0xe24c4a02`) qui a déjà tué le processus une fois ; le
+  smoke test, lui, est stable (processus séparé, un seul cœur, aucun bruit).
+  Le fixture `window` de `tests/test_skeleton.py` reste au scope module.
 
 ## 6. Build et release Windows
 

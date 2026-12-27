@@ -22,10 +22,9 @@ python main.py --smoke-test                 # vérifie le démarrage (affiche SM
 Sous Linux sans écran : `xvfb-run -a python main.py --smoke-test` ou
 `QT_QPA_PLATFORM=offscreen`. Tests : `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`.
 
-Vérification Windows automatique : le workflow
-`.github/workflows/ci-windows.yml` installe la libmpv officielle et exécute
-`python main.py --smoke-test` puis `pytest tests/test_skeleton.py` sur un
-runner `windows-latest` (x64) à chaque push sur `feat/**`.
+Vérification automatique : le workflow `.github/workflows/ci.yml` exécute
+`python main.py --smoke-test` sur un runner `windows-latest` (x64) et les tests
+unitaires sur `ubuntu-latest` (Qt offscreen) à chaque push sur `feat/**`.
 
 ## Téléchargement (Windows)
 
